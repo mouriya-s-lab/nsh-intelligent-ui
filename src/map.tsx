@@ -1,15 +1,16 @@
 import { Button, Dialog, Select } from 'nsh/base'
-import { Canvas, Image, Text, View, batch, computed, effect, signal, windowSize, type GestureResponderEvent, type Point, type Size } from 'nsh'
+import { Scroll, Text, View, batch, cleanup, colorScheme, computed, effect, platform, signal, windowSize } from 'nsh'
 import type { Look } from './appearance'
-import { boundsOf, clamp, fit, frameOf, locate, minimumZoom, move, pinIcon, placesOf, validCoordinate, type Camera, type Frame, type MapMarkerData } from './map/geography'
-import { drawAtlas, drawRoute, showsLand, traceRoute } from './map/paint'
-import { drivingRequest, loadDrivingRoute, sameTiles, tileRange, tileTemplate, tileZoom, tilesFor, type MapRouteSource, type MapTileSource, type Tile } from './map/providers'
+import { pinIcon, placesOf, validCoordinate, type BasemapStatus, type Camera, type Line, type MapMarkerData, type MapRouteSource, type MapTileSource, type Position, type ViewerState } from './map/model'
+import { drivingRequest, loadDrivingRoute, selectBasemap } from './map/providers'
+import { MapViewport } from './map/viewport'
 
-export type { MapMarkerData } from './map/geography'
-export type { MapRouteSource, MapTileSource } from './map/providers'
+export type { MapMarkerData, MapRouteSource, MapTileSource } from './map/model'
 
 export type MapProps = Look & {
-  markers: readonly MapMarkerData[]
+  markers?: readonly MapMarkerData[]
+  offline?: boolean
+  allowBrowserNetwork?: boolean
   route?: boolean
   selected?: string
   onSelectedChange?: (label: string) => void
@@ -27,10 +28,15 @@ export type MapMarkerProps = MapMarkerData & Look & {
 const focus = 'cursor-pointer focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring'
 const chip = 'min-h-8 min-w-8 items-center justify-center rounded-full border border-border bg-card px-2.5'
 const labelClass = 'text-xs font-semibold text-card-foreground'
-const fill = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const
+
+function locationDetail(marker: MapMarkerData) {
+  const coords = `${marker.lat.toFixed(4)}°, ${marker.lng.toFixed(4)}°`
+  const category = marker.category?.trim()
+  return category ? `${category} · ${coords}` : coords
+}
 
 function describe(marker: MapMarkerData) {
-  return [marker.label, marker.category?.trim(), `${marker.lat.toFixed(4)}°, ${marker.lng.toFixed(4)}°`].filter(Boolean).join(' · ')
+  return `${marker.label} · ${locationDetail(marker)}`
 }
 
 function PlacePin(props: MapMarkerProps & { activate: () => void }) {
@@ -74,38 +80,60 @@ function MapTool(props: { text: string; label: string; press: () => void; disabl
   )
 }
 
-function RasterTile(props: { tile: Tile; frame: Frame }) {
-  const failed = signal(false)
-  const side = () => props.frame.span / 2 ** props.tile.z
-  return (
-    <View accessibilityElementsHidden style={{ position: 'absolute', pointerEvents: 'none', left: props.tile.x * side() - props.frame.left, top: props.tile.y * side() - props.frame.top, width: side(), height: side(), alignItems: 'center', justifyContent: 'center' }}>
-      <Image src={props.tile.url} style={{ ...fill, objectFit: 'fill' }} fadeDuration={0} onLoad={() => failed.set(false)} onError={() => failed.set(true)} />
-      <If when={failed()}><Text class="rounded bg-card px-1 text-xs text-muted-foreground">Tile unavailable</Text></If>
-    </View>
-  )
+type Road = { url: string; kind: 'street'; points: readonly Position[] } | { url: string; kind: 'unavailable' }
+
+function streetRoute(request: () => string | undefined) {
+  const road = signal<Road>()
+  const cache = new globalThis.Map<string, readonly Position[]>()
+  effect(() => {
+    const url = request()
+    if (!url) {
+      road.set(undefined)
+      return
+    }
+    const saved = cache.get(url)
+    if (saved) {
+      road.set({ url, kind: 'street', points: saved })
+      return
+    }
+    road.set(undefined)
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      if (request() !== url || controller.signal.aborted) return
+      let points: Position[] | undefined
+      try { points = await loadDrivingRoute(url, controller.signal) } catch { points = undefined }
+      if (controller.signal.aborted || request() !== url) return
+      if (!points) {
+        road.set({ url, kind: 'unavailable' })
+        return
+      }
+      if (cache.size >= 64) {
+        const oldest = cache.keys().next()
+        if (!oldest.done) cache.delete(oldest.value)
+      }
+      cache.set(url, points)
+      road.set({ url, kind: 'street', points })
+    }, 700)
+    return () => { clearTimeout(timer); controller.abort() }
+  })
+  return computed(() => {
+    const current = road()
+    return current?.url === request() ? current : undefined
+  })
 }
-
-type Contact = { center: Point; distance: number; count: number }
-
-function contact(event: GestureResponderEvent): Contact {
-  const a = event.touches[0] ?? event
-  const b = event.touches[1]
-  if (!b) return { center: { x: a.locationX, y: a.locationY }, distance: 0, count: 1 }
-  return {
-    center: { x: (a.locationX + b.locationX) / 2, y: (a.locationY + b.locationY) / 2 },
-    distance: Math.hypot(a.locationX - b.locationX, a.locationY - b.locationY), count: 2,
-  }
-}
-
-type Road = { url: string; kind: 'street'; points: Point[] } | { url: string; kind: 'unavailable' }
 
 export function Map(props: MapProps) {
   const localSelection = signal<string>()
   const group = signal('')
   const expanded = signal(false)
   const info = signal(false)
-  const manual = signal<Camera>()
-  const road = signal<Road>()
+  const camera = signal<Camera>()
+  const fitRequest = signal(0)
+  const network = computed(() => {
+    if (props.offline === true) return 'offline'
+    return platform.os === 'web' && props.allowBrowserNetwork !== true ? 'browser-disabled' : 'allowed'
+  })
+  const basemap = computed(() => selectBasemap(props.tiles, network() !== 'allowed'))
   const places = computed(() => placesOf(props.markers))
   const categories = computed(() => {
     const distinct = new Set<string>()
@@ -118,153 +146,149 @@ export function Map(props: MapProps) {
     const chosen = category()
     return chosen ? places().filter(p => p.category === chosen) : places()
   })
-  const bounds = computed(() => boundsOf(visible()))
-  const selected = () => 'selected' in props ? props.selected : localSelection()
+  const selected = computed(() => {
+    const label = 'selected' in props ? props.selected : localSelection()
+    return label ? visible().filter(p => p.label === label) : []
+  })
+  const selectedLabel = computed(() => selected()[0]?.label)
   const detail = computed(() => {
-    const label = selected()
-    if (!label) return ''
-    const matches = visible().filter(p => p.label === label)
-    return matches.length > 1 ? `${label} · ${matches.length} matching places` : matches.length ? describe(matches[0]) : ''
+    const matches = selected()
+    return matches.length > 1 ? `${matches[0].label} · ${matches.length} matching places` : matches.length ? describe(matches[0]) : ''
   })
-  const template = computed(() => tileTemplate(props.tiles))
-  const maxZoom = () => template() ? tileZoom(props.tiles) : 19
-  const request = computed(() => props.route ? drivingRequest(props.streetRoute, visible()) : undefined)
-  const inlineHeight = () => Math.min(clamp(props.height ?? 400, 200, 720), Math.max(280, windowSize().width * 0.82))
-
-  effect(() => {
-    const url = request()
-    if (!url) return
-    const controller = new AbortController()
-    const start = setTimeout(async () => {
-      let points: Point[] | undefined
-      try { points = await loadDrivingRoute(url, controller.signal) } catch { points = undefined }
-      if (!controller.signal.aborted) road.set(points ? { url, kind: 'street', points } : { url, kind: 'unavailable' })
-    }, 700)
-    return () => { clearTimeout(start); controller.abort() }
-  })
-
-  const currentRoad = computed(() => {
+  const request = computed(() => props.route && network() === 'allowed' ? drivingRequest(props.streetRoute, visible()) : undefined)
+  const road = streetRoute(request)
+  const line = computed<Line>(() => {
+    if (!props.route || visible().length < 2) return { kind: 'none' }
     const result = road()
-    return result && result.url === request() ? result : undefined
-  })
-  const street = () => currentRoad()?.kind === 'street'
-  const line = computed(() => {
-    if (!props.route || visible().length < 2) return undefined
-    const result = currentRoad()
-    return traceRoute(result?.kind === 'street' ? result.points : visible())
+    if (result?.kind === 'street') return { kind: 'street', points: result.points }
+    return { kind: 'direct', points: visible().map<Position>(p => [p.lng, p.lat]) }
   })
   const routeNote = computed(() => {
-    if (!props.route || visible().length < 2) return ''
-    if (street()) return `Driving route · ${props.streetRoute?.attribution}`
-    if (!props.streetRoute) return 'Direct connections · no street router configured'
-    if (visible().length > 25) return 'Direct connections · driving routes support up to 25 stops'
-    return request() && !currentRoad() ? 'Direct connections · loading street route' : 'Direct connections · street route unavailable'
+    switch (line().kind) {
+      case 'none': return ''
+      case 'street': return `Driving route · ${props.streetRoute?.attribution ?? 'OSRM · © OpenStreetMap contributors'}`
+      case 'direct': {
+        const label = 'Direct connections · not for navigation'
+        if (network() !== 'allowed') return label
+        if (visible().length > 25) return `${label} · driving routes support up to 25 stops`
+        return `${label} · ${request() && !road() ? 'loading driving route' : 'driving route unavailable'}`
+      }
+    }
   })
-
-  function choose(label: string) {
-    batch(() => {
-      if (!('selected' in props)) localSelection.set(label)
-      expanded.set(false)
-      props.onSelectedChange?.(label)
-    })
+  const state = computed<ViewerState>(() => ({
+    places: visible(), selected: selectedLabel(), dark: colorScheme() === 'dark', expanded: expanded(),
+    basemap: basemap(), line: line(), fitRequest: fitRequest(),
+  }))
+  const inlineHeight = () => {
+    const height = props.height ?? 400
+    return Math.min(Math.max(200, Number.isFinite(height) ? height : 400), 720, Math.max(280, windowSize().width * 0.82))
   }
 
-  function Surface() {
-    const size = signal<Size>({ width: 0, height: 0 })
-    const camera = computed(() => {
-      const c = manual() ?? fit(bounds(), size(), maxZoom())
-      return c.zoom <= maxZoom() ? c : { ...c, zoom: maxZoom() }
+  function refit() {
+    camera.set(undefined)
+    fitRequest.update(n => n + 1)
+  }
+  function filter(value: string) {
+    if (value !== category()) batch(() => { group.set(value); refit() })
+  }
+
+  function Surface(surface: { full: boolean }) {
+    const list = signal(false)
+    const source = () => network() === 'allowed' ? props.tiles?.urlTemplate : null
+    const reported = signal<{ source: string | null | undefined; status: BasemapStatus }>()
+    const basemapNote = computed(() => {
+      switch (network()) {
+        case 'offline': return 'Offline mode · no external downloads'
+        case 'browser-disabled': return 'Browser map data is off by default · no external downloads'
+      }
+      if (list()) return ''
+      if (basemap().kind === 'none') return 'Basemap unavailable · invalid tile source'
+      const result = reported()
+      switch (result && result.source === source() ? result.status : undefined) {
+        case 'vector': return 'Vector basemap · OpenFreeMap · OpenMapTiles · © OpenStreetMap contributors'
+        case 'raster': {
+          const sources = colorScheme() === 'dark' ? 'Esri, HERE, Garmin' :
+            'Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCAN, Esri Japan, METI, Esri China (Hong Kong), NOSTRA'
+          return `Raster fallback · Powered by Esri · Sources: ${sources}, © OpenStreetMap contributors, and the GIS User Community`
+        }
+        case 'custom': return `Custom basemap · ${props.tiles?.attribution}`
+        case 'unavailable': return 'Basemap unavailable · could not load map data from the provider'
+        case 'loading': case 'offline': case undefined: return 'Loading basemap…'
+      }
     })
-    const frame = computed(() => frameOf(camera(), size()))
-    const range = computed(() => template() ? tileRange(frame(), camera().zoom) : undefined, { equals: sameTiles })
-    const tiles = computed(() => tilesFor(template(), range()))
-    const centered = () => ({ x: size().width / 2, y: size().height / 2 })
-    function navigate(from: Point, to: Point, zoomBy: number) {
-      const c = camera()
-      manual.set(move(c, size(), from, to, clamp(c.zoom + zoomBy, minimumZoom(size()), maxZoom())))
+    function choose(ordinal: number) {
+      if (surface.full !== expanded()) return
+      const place = visible().find(p => p.ordinal === ordinal)
+      if (!place) return
+      batch(() => {
+        if (!('selected' in props)) localSelection.set(place.label)
+        expanded.set(false)
+        props.onSelectedChange?.(place.label)
+      })
     }
-    function zoom(by: number, at = centered()) { navigate(at, at, by) }
-    function key(key: string) {
-      const from = centered()
-      switch (key) {
-        case 'ArrowLeft': return navigate(from, { x: from.x + 64, y: from.y }, 0)
-        case 'ArrowRight': return navigate(from, { x: from.x - 64, y: from.y }, 0)
-        case 'ArrowUp': return navigate(from, { x: from.x, y: from.y + 64 }, 0)
-        case 'ArrowDown': return navigate(from, { x: from.x, y: from.y - 64 }, 0)
-        case '+': case '=': return zoom(1)
-        case '-': return zoom(-1)
-        case 'Home': return manual.set(undefined)
-      }
+    function PlaceList(fallback: { reason: string }) {
+      list.set(true)
+      cleanup(() => list.set(false))
+      return (
+        <Scroll class="min-h-0 flex-1 bg-muted" contentClass="gap-2 p-3" accessibilityLabel="Places list">
+          <Text class="text-sm font-semibold text-foreground">Places list</Text>
+          <Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground">{fallback.reason}</Text>
+          <View role="list" class="gap-1">
+            <Each of={visible()} key={p => p.ordinal}>{p => (
+              <Button class={`${focus} min-h-10 flex-row items-center gap-2 rounded-md border px-2 py-1.5 ${p().label === selectedLabel() ? 'border-ring bg-accent' : 'border-border bg-card'}`}
+                accessibilityLabel={p().label} accessibilityDescription={describe(p())} selected={p().label === selectedLabel()} onPress={() => choose(p().ordinal)}>
+                <View class="h-7 w-7 items-center justify-center rounded-full bg-muted"><Text class={labelClass}>{p().icon ?? String(p().ordinal)}</Text></View>
+                <View class="min-w-0 flex-1">
+                  <Text class="text-sm font-semibold text-card-foreground">{p().label}</Text>
+                  <Text class="text-xs text-muted-foreground">{locationDetail(p())}</Text>
+                </View>
+              </Button>
+            )}</Each>
+          </View>
+        </Scroll>
+      )
     }
-    let previous: Contact | undefined
-    function drag(event: GestureResponderEvent) {
-      const next = contact(event)
-      if (previous && previous.count === next.count) {
-        const by = previous.distance && next.distance ? Math.log2(next.distance / previous.distance) : 0
-        navigate(previous.center, next.center, by)
-      }
-      previous = next
-    }
-    const attribution = () => template() ? props.tiles?.attribution : props.tiles ? 'Invalid tile source · offline map' : showsLand(frame()) ? 'Natural Earth · offline atlas' : 'Coordinate grid · offline'
     return (
-      <View class="relative flex-1 min-h-0 min-w-0 overflow-hidden rounded-xl border border-border bg-card" role="region" accessibilityLabel="Map">
+      <View class="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-card" role="region" accessibilityLabel="Map">
         <View class="flex-row flex-wrap items-center gap-1.5 p-1.5">
           <If when={categories().length > 1}>
-            <Select items={options()} value={category()} accessibilityLabel="Filter places" onChange={({ value }) => batch(() => { group.set(value ?? ''); manual.set(undefined) })}
+            <Select items={options()} value={category()} accessibilityLabel="Filter places" onChange={({ value }) => filter(value ?? '')}
               trigger={<View class={`${chip} max-w-[150px]`}><Text style={{ numberOfLines: 1 }} class={labelClass}>{category() || 'All places'} ▾</Text></View>}
               popupClass="rounded-lg border border-border bg-popover p-1" itemClass="rounded-md px-3 py-2 text-popover-foreground focus:bg-accent selected:bg-muted" />
           </If>
-          <MapTool text="Fit" label="Show every visible place" press={() => manual.set(undefined)} disabled={!visible().length} />
+          <MapTool text="Fit" label="Show every visible place" press={refit} disabled={list() || !visible().length} />
           <MapTool text="Info" label="About this map" expanded={info()} press={() => info.update(v => !v)} />
           <View class="flex-1" />
-          <MapTool text={expanded() ? 'Collapse' : 'Expand'} label={expanded() ? 'Collapse map' : 'Expand map'} expanded={expanded()} press={() => expanded.update(v => !v)} />
+          <MapTool text={surface.full ? 'Collapse' : 'Expand'} label={surface.full ? 'Collapse map' : 'Expand map'} expanded={surface.full} press={() => expanded.set(!surface.full)} />
         </View>
-        <View class="relative flex-1 min-h-0 overflow-hidden" onLayout={({ bounds: box }) => size.set(box.size)}>
-          <Canvas accessibilityElementsHidden style={{ ...fill, pointerEvents: 'none' }} draw={ctx => { const f = frame(); if (f.width && f.height) drawAtlas(ctx, f) }} />
-          <Each of={tiles()} key={t => t.key}>{t => <RasterTile tile={t()} frame={frame()} />}</Each>
-          <Canvas accessibilityElementsHidden style={{ ...fill, pointerEvents: 'none' }} draw={ctx => { const f = frame(); if (f.width && f.height) drawRoute(ctx, f, line(), street()) }} />
-          <View
-            style={{ ...fill, cursor: 'grab' }} focusable role="region" accessibilityLabel="Map navigation" accessibilityHint="Use the arrow keys to pan. Plus and minus zoom; Home fits all visible places."
-            onKeyDown={e => key(e.key)}
-            onPinch={e => { if (e.delta > -1 && e.delta !== 0) zoom(Math.log2(1 + e.delta), e.position) }}
-            onMoveShouldSetResponder={(e, g) => (e.pointerType !== 'touch' || expanded() || e.touches.length > 1) && (e.touches.length > 1 || Math.hypot(g.dx, g.dy) > 3)}
-            onResponderGrant={e => { previous = contact(e); return true }} onResponderMove={drag}
-            onResponderRelease={() => { previous = undefined }} onResponderTerminate={() => { previous = undefined }}
-          />
-          <Each of={visible()} key={p => p.ordinal}>{p => {
-            const pos = computed(() => locate(p(), frame()))
-            const onMap = () => size().width > 0 && pos().x >= 0 && pos().x <= size().width && pos().y >= 0 && pos().y <= size().height
-            return <If when={onMap()}>
-              <PlacePin label={p().label} category={p().category} lat={p().lat} lng={p().lng} icon={p().icon} ordinal={p().ordinal} selected={p().label === selected()} activate={() => choose(p().label)}
-                style={{ position: 'absolute', left: pos().x, top: pos().y - 17, translate: '-50% 0', zIndex: p().label === selected() ? 2 : 1 }} />
-            </If>
-          }}</Each>
-          <If when={!places().length}><View class="absolute self-center rounded-md bg-card px-3 py-2" style={{ top: '40%', pointerEvents: 'none' }}><Text class="text-sm text-muted-foreground">No places to show</Text></View></If>
-          <View class="absolute bottom-2 right-2 gap-1" style={{ zIndex: 3, pointerEvents: 'box-none' }}>
-            <MapTool text="+" label="Zoom in" disabled={camera().zoom >= maxZoom()} press={() => zoom(1)} />
-            <MapTool text="−" label="Zoom out" disabled={camera().zoom <= minimumZoom(size())} press={() => zoom(-1)} />
-          </View>
-          <If when={info()}>
-            <View class="absolute left-2 top-2 max-w-[260px] gap-1 rounded-lg border border-border bg-card p-2" style={{ zIndex: 4 }}>
-              <Text class="text-xs text-card-foreground">Drag to explore. On a touchscreen use two fingers, or expand to drag with one. Select a pin to see its coordinates.</Text>
-              <If when={props.route}><Text class="text-xs text-muted-foreground">Dashed lines connect stops in order. A solid line follows a driving route, not turn-by-turn directions.</Text></If>
-            </View>
-          </If>
-        </View>
-        <View class="gap-0.5 px-2 py-1">
-          <If when={detail()}><Text accessibilityLiveRegion="polite" class="text-xs font-semibold text-card-foreground" style={{ numberOfLines: 1 }}>{detail()}</Text></If>
+        <MapViewport state={state()} tiles={props.tiles} offline={network() !== 'allowed'} initialCamera={camera()}
+          onCamera={value => { if (surface.full === expanded()) camera.set(value) }} onSelect={choose}
+          onStatus={status => reported.set({ source: source(), status })} onCollapse={() => { if (surface.full) expanded.set(false) }}
+          fallback={reason => <PlaceList reason={reason} />} />
+        <Scroll class="min-h-6 grow-0 shrink-0" style={{ flexBasis: 'auto', maxHeight: '40%' }} contentClass="gap-0.5 px-2 py-1" accessibilityLabel="Map details">
+          <If when={!visible().length}><Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground">No places to show</Text></If>
+          <If when={detail()}><Text accessibilityLiveRegion="polite" class={labelClass}>{detail()}</Text></If>
           <If when={routeNote()}><Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground">{routeNote()}</Text></If>
-          <Text class="text-xs text-muted-foreground">{attribution()}</Text>
-        </View>
+          <If when={basemapNote()}><Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground">{basemapNote()}</Text></If>
+          <If when={info()}>
+            <Text class="text-xs text-card-foreground">{list() ? 'Select a place in the list to see its coordinates.' : 'Drag to pan or use the zoom controls. Select a pin to see its coordinates. Fit shows all visible places.'}</Text>
+            <If when={network() === 'offline'}><Text class="text-xs text-muted-foreground">The app set this map to offline. It won’t contact map or routing providers.</Text></If>
+            <If when={network() === 'browser-disabled'}><Text class="text-xs text-muted-foreground">The app can enable browser downloads for map tiles and driving routes. Route requests send stop coordinates to the routing provider.</Text></If>
+            <If when={props.route}><Text class="text-xs text-muted-foreground">{list() ? 'Places are listed in stop order. The list does not draw a route.' : 'Dashed lines connect stops in order without following roads. A solid line follows roads but gives no turn-by-turn directions.'}</Text></If>
+            <If when={basemap().kind === 'vector' || (!props.streetRoute && line().kind === 'street')}>
+              <Text class="select-text text-xs text-muted-foreground">© OpenStreetMap contributors · https://www.openstreetmap.org/copyright</Text>
+            </If>
+          </If>
+        </Scroll>
       </View>
     )
   }
 
   return (
     <View class={`min-w-0 ${props.class ?? ''}`} style={[{ height: inlineHeight() }, props.style]}>
-      <If when={expanded()} else={<Surface />}>
+      <If when={expanded()} else={<Surface full={false} />}>
         <Dialog open accessibilityLabel="Expanded map" animation="none" onOpenChange={({ open }) => expanded.set(open)} class="absolute inset-3 rounded-xl bg-card" backdropClass="bg-background">
-          <Surface />
+          <Surface full />
         </Dialog>
       </If>
     </View>
