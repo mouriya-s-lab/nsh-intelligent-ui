@@ -66,10 +66,7 @@ export function Checkbox(props: CheckboxProps) {
         accessibilityDescribedBy={field.error() ? errorRef() : null}
         indicatorClass="size-5 shrink-0 items-center justify-center rounded border border-input bg-background checked:border-primary checked:bg-primary"
         indicator={<If when={props.checked}><Text class="text-sm font-bold text-primary-foreground">✓</Text></If>}
-        onChange={({ checked }) => {
-          field.clear();
-          props.onChange?.(checked);
-        }}
+        onChange={({ checked }) => props.onChange?.(checked)}
       >
         <Text class={props.lineThrough && props.checked ? "shrink text-sm text-muted-foreground line-through" : "shrink text-sm text-foreground"}>
           {props.label}
@@ -168,15 +165,15 @@ export function Slider(props: SliderProps) {
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const calendarYears: [number, number] = [1900, 2101];
 
 function civilDate(text: string | undefined): string | null {
   if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
-  const date = new Date(`${text}T00:00:00Z`);
-  return date.getUTCDate() === Number(text.slice(8)) ? text : null;
+  const midnight = `${text}T00:00:00.000Z`;
+  return new Date(midnight).toJSON() === midnight ? text : null;
 }
 
-function dateText(date: string) {
+function dateText(date: string | null) {
+  if (date === null) return "Select a date";
   return `${months[Number(date.slice(5, 7)) - 1]} ${Number(date.slice(8))}, ${date.slice(0, 4)}`;
 }
 
@@ -194,28 +191,28 @@ function cellLabel(entry: CalendarEntry): string {
 }
 
 export function DatePicker(props: DatePickerProps) {
-  const field = useField(() => props.name, () => props.label, () => props.rules, () => props.value);
   const open = signal(false);
   const errorRef = signal<ViewRef | null>(null);
-  const selected = computed(() => civilDate(props.value));
-  const min = computed(() => civilDate(props.min));
-  const max = computed(() => civilDate(props.max));
   const limits = computed(() => {
-    const first = min();
-    const last = max();
-    return {
-      before: first && first > "1900-01-01" ? first : "1900-01-01",
-      after: last && last < "2100-12-31" ? last : "2100-12-31",
-    };
+    const first = civilDate(props.min);
+    const last = civilDate(props.max);
+    const minYear = first?.slice(0, 4);
+    const maxYear = last?.slice(0, 4);
+    const start = minYear ?? (maxYear && maxYear < "1900" ? maxYear : "1900");
+    const end = maxYear ?? (minYear && minYear > "2100" ? minYear : "2100");
+    const before = first ?? `${start}-01-01`;
+    const after = last ?? `${end}-12-31`;
+    const years: [number, number] = [Number(start), Math.max(Number(start), Number(end)) + 1];
+    const description = before > after ? "No dates available" : first || last ? `${dateText(before)} – ${dateText(after)}` : undefined;
+    return { matcher: { before, after }, years, description };
   });
-  const boundsText = computed(() => {
-    const first = min();
-    const last = max();
-    if (first && last) return `${dateText(first)} – ${dateText(last)}`;
-    if (first) return `Choose ${dateText(first)} or later`;
-    if (last) return `Choose ${dateText(last)} or earlier`;
-    return undefined;
-  });
+  const selectable = (text: string) => {
+    const date = civilDate(text);
+    const { before, after } = limits().matcher;
+    return date !== null && date >= before && date <= after ? date : null;
+  };
+  const selected = computed(() => selectable(props.value));
+  const field = useField(() => props.name, () => props.label, () => props.rules, () => selected() ?? "");
   return (
     <View class={props.class} style={props.style} onFocusOut={() => { if (!open()) field.check(); }}>
       <If when={props.label}>
@@ -227,11 +224,11 @@ export function DatePicker(props: DatePickerProps) {
       <NativeDatePicker
         value={selected()}
         open={open()}
-        yearRange={calendarYears}
-        disabledMatcher={limits()}
+        yearRange={limits().years}
+        disabledMatcher={limits().matcher}
         accessibilityLabel={`${props.label || "Date"}${field.required() ? ", required" : ""}`}
         accessibilityState={{ invalid: Boolean(field.error()) }}
-        accessibilityDescription={boundsText()}
+        accessibilityDescription={limits().description}
         accessibilityDescribedBy={field.error() ? errorRef() : null}
         dateFormat="%b %-d, %Y"
         previousAccessibilityLabel="Previous"
@@ -243,7 +240,7 @@ export function DatePicker(props: DatePickerProps) {
         trigger={
           <View class="min-h-9 flex-1 flex-row items-center justify-between gap-2 rounded-md border border-input bg-background px-3 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" classList={{ "border-destructive": Boolean(field.error()) }}>
             <Text class={selected() ? "shrink text-sm text-foreground" : "shrink text-sm text-muted-foreground"}>
-              {selected() ? dateText(props.value) : "Select a date"}
+              {dateText(selected())}
             </Text>
             <Text class="text-xs text-muted-foreground" accessibilityElementsHidden>▾</Text>
           </View>
@@ -256,16 +253,15 @@ export function DatePicker(props: DatePickerProps) {
         rowClass="flex-row justify-between"
         itemClass="h-8 min-w-8 items-center justify-center rounded-md text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring selected:bg-primary selected:text-primary-foreground data-outside:text-muted-foreground disabled:opacity-40"
         renderItem={entry => <Text class={entry.today ? "font-semibold" : ""}>{cellLabel(entry)}</Text>}
-        footer={<If when={boundsText()}>{(text: () => string) => <Text class="mt-2 text-xs text-muted-foreground">{text()}</Text>}</If>}
+        footer={<If when={limits().description}>{(text: () => string) => <Text class="mt-2 text-xs text-muted-foreground">{text()}</Text>}</If>}
         onOpenChange={({ open: next, reason }) => {
           if (reason === "select") return;
           open.set(next);
           if (!next && (reason === "pressOutside" || reason === "backdropPress")) field.check();
         }}
         onChange={({ value }) => {
-          if (Array.isArray(value)) return;
-          field.clear();
-          props.onChange?.(value === selected() ? "" : value ?? "");
+          if (value === null) props.onChange?.("");
+          else if (typeof value === "string" && selectable(value)) props.onChange?.(value === selected() ? "" : value);
         }}
       />
       <FieldError message={field.error()} setRef={errorRef.set} />

@@ -1,4 +1,4 @@
-import { context, signal, View, windowSize, type DimensionValue, type JSX, type ViewStyle } from "nsh";
+import { computed, context, signal, View, windowSize, type DimensionValue, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import { color, radius, type Look, type Radius } from "./appearance";
 
 type Align = "start" | "center" | "end" | "stretch";
@@ -20,7 +20,15 @@ export type BoxProps = Omit<RowProps, "children"> & {
 export type GridProps = Look & { children: JSX.Element; columns?: number; minChildWidth?: number; gap?: number };
 export type CardProps = Look & { children: JSX.Element; variant?: "outline" | "soft"; gap?: number; padding?: number };
 
-const Layout = context({ inCard: false, inFlow: (): boolean => false });
+const pageInk = { primary: "text-foreground", secondary: "text-muted-foreground", surface: "bg-card" };
+const cardInk = { ...pageInk, primary: "" };
+const lightInk = { boxClass: "text-white", primary: "", secondary: "text-[#ffffffb8]", surface: "bg-[#ffffff0a]" };
+const darkInk = { boxClass: "text-[#0d0d0d]", primary: "", secondary: "text-[#0d0d0db8]", surface: "bg-[#0d0d0d0a]" };
+const Layout = context({ inCard: false, inFlow: (): boolean => false, ink: () => pageInk });
+
+export function useTextInk() {
+  return Layout().ink;
+}
 
 function space(steps: number | undefined) {
   return steps !== undefined && Number.isFinite(steps) ? 4 * Math.max(0, steps) : undefined;
@@ -50,21 +58,21 @@ function channel(value: number) {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
-function inkClass(r: number, g: number, b: number) {
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) > 0.36 ? "text-[#0d0d0d]" : "text-white";
+function contrastInk(r: number, g: number, b: number) {
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) > 0.36 ? darkInk : lightInk;
 }
 
 function backgroundInk(background?: string) {
   const text = background?.trim();
-  if (!text) return "";
+  if (!text) return undefined;
   if (/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(text)) {
     const rgb = parseInt(text.slice(1), 16);
     return text.length === 4
-      ? inkClass((rgb >> 8) * 17, ((rgb >> 4) & 15) * 17, (rgb & 15) * 17)
-      : inkClass(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+      ? contrastInk((rgb >> 8) * 17, ((rgb >> 4) & 15) * 17, (rgb & 15) * 17)
+      : contrastInk(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
   }
   const rgb = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(text);
-  return rgb ? inkClass(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])) : "";
+  return rgb ? contrastInk(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])) : undefined;
 }
 
 const rowClass = "flex-initial flex-row content-stretch items-center gap-[8px]";
@@ -86,7 +94,7 @@ function flexStyle(props: Pick<RowProps, "gap" | "align" | "justify" | "wrap">):
 
 export function Col(props: ColProps) {
   const parent = Layout();
-  const scope = { inCard: parent.inCard, inFlow: () => props.gap === undefined || parent.inFlow() };
+  const scope = { ...parent, inFlow: () => props.gap === undefined || parent.inFlow() };
   return (
     <Layout.Provider value={scope}>
       <View class={`${columnClass(parent.inFlow(), props.align)} ${props.class ?? ""}`} style={[flexStyle(props), props.style]}>
@@ -102,11 +110,16 @@ export function Row(props: RowProps) {
 
 export function Box(props: BoxProps) {
   const parent = Layout();
-  const scope = { inCard: parent.inCard, inFlow: () => (props.direction !== "row" && props.gap === undefined) || parent.inFlow() };
+  const ink = computed(() => backgroundInk(props.background));
+  const scope = {
+    inCard: parent.inCard,
+    inFlow: () => (props.direction !== "row" && props.gap === undefined) || parent.inFlow(),
+    ink: () => ink() ?? parent.ink(),
+  };
   return (
     <Layout.Provider value={scope}>
       <View
-        class={`${props.direction === "row" ? rowClass : columnClass(parent.inFlow(), props.align)} ${backgroundInk(props.background)} ${props.class ?? ""}`}
+        class={`${props.direction === "row" ? rowClass : columnClass(parent.inFlow(), props.align)} ${ink()?.boxClass ?? ""} ${props.border ? "border border-border" : ""} ${props.class ?? ""}`}
         style={[
           flexStyle(props),
           {
@@ -118,8 +131,6 @@ export function Box(props: BoxProps) {
             backgroundColor: color(props.background, true),
             borderRadius: radius(props.radius),
             overflow: props.radius !== undefined ? "hidden" : undefined,
-            borderWidth: props.border ? 1 : undefined,
-            borderColor: props.border ? color("border", true) : undefined,
           },
           props.style,
         ]}
@@ -128,6 +139,16 @@ export function Box(props: BoxProps) {
       </View>
     </Layout.Provider>
   );
+}
+
+function gridSpacing(style: StyleProp<ViewStyle>, key: "gap" | "columnGap"): ViewStyle["gap"] {
+  if (!style) return undefined;
+  if (!(Symbol.iterator in style)) return style[key];
+  for (let i = style.length - 1; i >= 0; i--) {
+    const value = gridSpacing(style[i], key);
+    if (value !== undefined) return value;
+  }
+  return undefined;
 }
 
 export function Grid(props: GridProps) {
@@ -139,7 +160,7 @@ export function Grid(props: GridProps) {
     if (minimum !== undefined && minimum > 0) {
       const width = trackWidth();
       if (width !== undefined) {
-        const spacing = props.style?.columnGap ?? props.style?.gap ?? gap;
+        const spacing = gridSpacing(props.style, "columnGap") ?? gridSpacing(props.style, "gap") ?? gap;
         const gutter = typeof spacing === "number" ? spacing : width * parseFloat(spacing) / 100;
         columns = Math.min(columns, Math.max(1, Math.floor((width + gutter) / (minimum + gutter))));
       }
@@ -164,20 +185,17 @@ export function Grid(props: GridProps) {
 
 export function Card(props: CardProps) {
   const parent = Layout();
-  const scope = { inCard: true, inFlow: () => props.gap === undefined || parent.inFlow() };
+  const scope = { inCard: true, inFlow: () => props.gap === undefined || parent.inFlow(), ink: () => cardInk };
   return (
     <Layout.Provider value={scope}>
       <View
-        class={`flex-initial flex-col w-full gap-[12px] text-[14px] leading-[1.55] ${props.class ?? ""}`}
+        class={`flex-initial flex-col w-full gap-[12px] border text-[14px] leading-[1.55] ${props.variant === "soft" ? "bg-card text-card-foreground border-transparent" : "bg-background text-foreground border-border"} ${props.class ?? ""}`}
         style={[
           {
             boxSizing: "border-box",
             padding: space(props.padding) ?? (parent.inCard || windowSize().width <= 640 ? 16 : 20),
             gap: space(props.gap),
-            borderWidth: 1,
-            borderColor: props.variant === "soft" ? "transparent" : color("border", true),
             borderRadius: radius(parent.inCard ? "lg" : "xl"),
-            backgroundColor: color(props.variant === "soft" ? "surface" : "canvas", true),
           },
           props.style,
         ]}
@@ -189,7 +207,7 @@ export function Card(props: CardProps) {
 }
 
 export function Divider(props: Look) {
-  return <View class={`w-full h-px flex-none ${props.class ?? ""}`} style={[{ backgroundColor: color("border", true) }, props.style]} />;
+  return <View class={`w-full h-px flex-none bg-border ${props.class ?? ""}`} style={props.style} />;
 }
 
 export function Spacer(props: Look) {

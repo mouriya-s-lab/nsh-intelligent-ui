@@ -77,7 +77,10 @@ export function Popover(props: PopoverProps) {
   const triggerSlot = computed(() => props.trigger);
   const label = () => {
     const trigger = triggerSlot();
-    return props.accessibilityLabel ?? ((typeof trigger === "string" && trigger.trim()) || "Show details");
+    if (props.accessibilityLabel !== undefined) return props.accessibilityLabel;
+    if (typeof trigger === "string") return trigger.trim() || "Show details";
+    if (trigger == null || typeof trigger === "boolean") return "Show details";
+    return undefined;
   };
   let button: ViewRef | undefined;
   let tabbing = false;
@@ -121,6 +124,7 @@ export function Popover(props: PopoverProps) {
           ref={(node) => panel.set(node)}
           role="dialog"
           accessibilityLabel={label()}
+          accessibilityDescribedBy={label() === undefined ? button : undefined}
           focusable
           class="gap-2"
           onKeyDown={(event) => { tabbing = event.key === "Tab" && !event.defaultPrevented; }}

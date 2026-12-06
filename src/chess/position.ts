@@ -10,20 +10,12 @@ export interface ReplayedPosition {
   game: Chess;
   played: Move[];
   san: string[];
-  bad: string | null;
+  issue: { kind: "fen" } | { kind: "move"; move: string } | null;
   startFen: string;
 }
 
 const VALUE: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const PIECE_NAME: Record<PieceSymbol, string> = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
-
-export function newGame(fen?: string | null) {
-  try {
-    return new Chess(fen || undefined);
-  } catch {
-    return new Chess();
-  }
-}
 
 export function tryMove(game: Chess, move: string): Move | null {
   const text = String(move ?? "").trim().replace(/^\d+\.+\s*/, "").replace(/[!?]+$/, "").replace(/0-0-0/g, "O-O-O").replace(/0-0/g, "O-O");
@@ -41,20 +33,26 @@ export function tryMove(game: Chess, move: string): Move | null {
   }
 }
 
-export function replay(moves: unknown, fen?: string | null): ReplayedPosition {
-  const game = newGame(fen);
+export function replay(moves: readonly string[], fen?: string | null): ReplayedPosition {
+  let game: Chess;
+  let issue: ReplayedPosition["issue"] = null;
+  try {
+    game = new Chess(fen ?? undefined);
+  } catch {
+    game = new Chess();
+    issue = { kind: "fen" };
+  }
   const startFen = game.fen();
   const played: Move[] = [];
-  let bad: string | null = null;
-  for (const m of Array.isArray(moves) ? moves : []) {
-    const move = tryMove(game, String(m));
+  for (const text of moves) {
+    const move = tryMove(game, text);
     if (!move) {
-      bad = String(m);
+      issue ??= { kind: "move", move: text };
       break;
     }
     played.push(move);
   }
-  return { game, played, san: played.map((m) => m.san), bad, startFen };
+  return { game, played, san: played.map((m) => m.san), issue, startFen };
 }
 
 export function material(game: Chess) {
@@ -68,11 +66,11 @@ export function material(game: Chess) {
   return { white, black, diff: white - black, capturedByWhite: missing("b"), capturedByBlack: missing("w") };
 }
 
-export function positionInfo(moves: unknown, fen?: string | null) {
+export function positionInfo(moves: readonly string[], fen?: string | null) {
   return positionInfoFromReplay(replay(moves, fen));
 }
 
-export function positionInfoFromReplay({ game, san, bad }: ReplayedPosition) {
+export function positionInfoFromReplay({ game, san, issue }: ReplayedPosition) {
   const turn: Color = game.turn() === "w" ? "white" : "black";
   const side = turn === "white" ? "White" : "Black";
   const checkmate = game.isCheckmate();
@@ -107,7 +105,7 @@ export function positionInfoFromReplay({ game, san, bad }: ReplayedPosition) {
     status,
     legalMoves: game.moves().length,
     material: material(game),
-    illegal: bad,
+    illegal: issue?.kind === "move" ? issue.move : null,
   };
 }
 
@@ -140,9 +138,10 @@ export function openingChecks(game: Chess, history: Move[], side: "w" | "b") {
   };
 }
 
-export function lineProgress(moves: unknown, line: unknown, fen?: string | null) {
-  const played = replay(moves, fen).san;
-  const target = replay(line, fen).san;
+export function lineProgress(history: ReplayedPosition, line: ReplayedPosition) {
+  if (history.issue || line.issue) return null;
+  const played = history.san;
+  const target = line.san;
   let same = 0;
   while (same < played.length && same < target.length && played[same] === target[same]) same += 1;
   const onLine = same === played.length && played.length <= target.length;
@@ -227,7 +226,7 @@ function search(game: Chess, depth: number, alpha: number, beta: number, extend:
 
 const memo = new Map<string, string | null>();
 
-export function bestMove(moves: unknown, fen?: string | null, depth = 2, jitter = 0) {
+export function bestMove(moves: readonly string[], fen?: string | null, depth = 2, jitter = 0) {
   const { game } = replay(moves, fen);
   if (game.isGameOver()) return null;
   const d = Math.max(1, Math.min(2, Math.round(depth) || 2));
@@ -253,7 +252,7 @@ export function bestMove(moves: unknown, fen?: string | null, depth = 2, jitter 
   return san;
 }
 
-export function score(moves: unknown, fen?: string | null) {
+export function score(moves: readonly string[], fen?: string | null) {
   const { game } = replay(moves, fen);
   if (game.isCheckmate()) return game.turn() === "w" ? -99 : 99;
   if (game.isDraw()) return 0;

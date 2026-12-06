@@ -48,15 +48,19 @@ function axis(min: number, max: number, centerConstant = false): Axis {
     max += pad;
   }
   const target = (max - min) / 5;
-  const power = 10 ** Math.floor(Math.log10(target));
+  const exponent = Math.floor(Math.log10(target));
+  const power = 10 ** exponent;
   if (!(power > 0 && Number.isFinite(target))) return { domain: [min, max], ticks: [min, max] };
   const factor = target / power;
-  const step = power * (factor >= Math.sqrt(50) ? 10 : factor >= Math.sqrt(10) ? 5 : factor >= Math.sqrt(2) ? 2 : 1);
-  const first = Math.floor(min / step);
-  const last = Math.ceil(max / step);
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return { domain: [min, max], ticks: [min, max] };
-  const ticks = Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(15)));
-  return { domain: [ticks[0] ?? min, ticks[ticks.length - 1] ?? max], ticks };
+  const multiple = factor >= Math.sqrt(50) ? 10 : factor >= Math.sqrt(10) ? 5 : factor >= Math.sqrt(2) ? 2 : 1;
+  const fractional = exponent < 0;
+  const unit = fractional ? 10 ** -exponent / multiple : power * multiple;
+  const first = Math.floor(fractional ? min * unit : min / unit);
+  const last = Math.ceil(fractional ? max * unit : max / unit);
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first >= last) return { domain: [min, max], ticks: [min, max] };
+  const tick = (i: number) => fractional ? i / unit : i * unit;
+  const domain: [number, number] = [Math.min(min, tick(first)), Math.max(max, tick(last))];
+  return { domain, ticks: Array.from({ length: last - first + 1 }, (_, i) => tick(first + i)) };
 }
 
 export interface CategoryRow {
@@ -159,9 +163,4 @@ export function slices(data: readonly ChartRow[], category: string, measure: str
   }).sort((a, b) => b.value - a.value);
   sorted.forEach((slice, slot) => { slice.slot = slot; });
   return sorted;
-}
-
-export function sliceValue(value: number, total: number, format?: "number" | "percent"): string {
-  if (format !== "percent") return String(value);
-  return total === 0 ? "0%" : `${(100 * value / total).toFixed(1)}%`;
 }

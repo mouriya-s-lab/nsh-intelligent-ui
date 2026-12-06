@@ -3,7 +3,7 @@ import type { Accessor, JSX } from "nsh";
 import { Area, Bar, Dot, Grid, Line, Pie, Plot, PlotAxis } from "nsh/base/plot";
 import type { OrdinalScale, Scale } from "nsh/base/plot";
 import type { Look } from "./appearance";
-import { categoryData, categoryKey, columns, scatterData, seriesKeys, slices, sliceValue } from "./chart/data";
+import { categoryData, categoryKey, columns, scatterData, seriesKeys, slices } from "./chart/data";
 import type { Axis, CartesianType, CategoryRow, ChartRow, ChartType, LegendKey, ScatterPoint, Slice } from "./chart/data";
 
 export type { ChartRow, ChartType } from "./chart/data";
@@ -23,6 +23,7 @@ type Source = { chart: ChartProps; category: string; keys: readonly string[] };
 const chartTokens = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"] as const;
 const noneHidden: ReadonlySet<string> = new Set();
 const axisRows: CategoryRow[] = [];
+const axisInsets = { paddingTop: 14, paddingBottom: 32 };
 
 function ink(slot: number): string {
   const name = chartTokens[slot % 6];
@@ -74,11 +75,11 @@ function MoreButton(props: { expanded: boolean; label: string; onPress: () => vo
 }
 
 function LegendItem(props: {
-  item: LegendKey; hidden: boolean; active?: boolean; value?: string; toggle: (key: string) => void;
+  item: LegendKey; hidden: boolean; disabled?: boolean; active?: boolean; value?: string; toggle: (key: string) => void;
   onPoint?: (key: string | null) => void;
 }) {
-  return <View role="button" accessible accessibilityLabel={props.value === undefined ? props.item.key : `${props.item.key}: ${props.value}`}
-    accessibilityState={{ pressed: !props.hidden }} onPress={() => props.toggle(props.item.key)}
+  return <View role="button" accessible disabled={props.disabled} accessibilityLabel={props.value === undefined ? props.item.key : `${props.item.key}: ${props.value}`}
+    accessibilityState={{ pressed: !props.disabled && !props.hidden }} onPress={() => props.toggle(props.item.key)}
     onMouseEnter={() => props.onPoint?.(props.item.key)} onMouseLeave={() => props.onPoint?.(null)}
     class="rounded-md hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" classList={{ "bg-muted": props.active }}
     style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: props.value === undefined ? 24 : 32, paddingHorizontal: 4, opacity: props.hidden ? 0.5 : 1 }}>
@@ -130,9 +131,9 @@ function Plane(props: { height?: number; y: Axis; categories?: number; inset: nu
   const measure = measureLabels(11);
   const gutter = computed(() => Math.ceil(props.y.ticks.reduce((width, tick) => Math.max(width, measure(plotLabel(tick))), 0)) + 10);
   const planeWidth = computed(() => Math.max(viewport(), (props.categories ?? 0) * 72));
-  return <View style={{ height: props.height, minWidth: 0 }}>
-    <View style={{ flexDirection: "row", height: props.height === undefined ? 296 : undefined, flex: props.height === undefined ? undefined : 1, minHeight: 0 }}>
-      <View style={{ width: gutter(), paddingTop: 14, paddingBottom: 32 }}>
+  return <View style={{ minWidth: 0 }}>
+    <View style={{ flexDirection: "row", flexShrink: 0, height: (props.height ?? 250) + axisInsets.paddingTop + axisInsets.paddingBottom }}>
+      <View style={[axisInsets, { width: gutter() }]}>
         <Plot data={axisRows} yScale={{ type: "linear", domain: props.y.domain }} interactive={false} accessibilityElementsHidden style={{ flex: 1 }}>
           <PlotAxis placement="right" labelPlacement="inside" tickValues={props.y.ticks} format={plotLabel} labelClass="text-muted-foreground"
             labelStyle={{ paddingRight: 6, fontSize: 11, translate: [0, 6] }} />
@@ -140,7 +141,7 @@ function Plane(props: { height?: number; y: Axis; categories?: number; inset: nu
       </View>
       <Scroll horizontal scrollable={planeWidth() > viewport()} onLayout={e => viewport.set(e.bounds.size.width)}
         style={{ flex: 1, minWidth: 0 }} contentStyle={{ height: "100%", flexDirection: "row" }}>
-        <View style={{ width: planeWidth(), height: "100%", paddingTop: 14, paddingBottom: 32, paddingHorizontal: props.inset }}>
+        <View style={[axisInsets, { width: planeWidth(), height: "100%", paddingHorizontal: props.inset }]}>
           {props.children}
         </View>
       </Scroll>
@@ -226,10 +227,16 @@ function PolarChart(props: Source) {
   const wide = computed(() => width() >= 400);
   const size = computed(() => Math.min(300, wide() ? (width() - 20) / 2 : width()) || 150);
   const all = computed(() => slices(props.chart.data, props.category, props.keys[0] ?? ""));
-  const legend = visibleItems(all);
+  const drawable = computed(() => all().filter(slice => slice.value > 0));
+  const legend = visibleItems(drawable);
   const rows = legend.visible;
   const total = computed(() => rows().reduce((sum, row) => sum + row.value, 0));
-  const value = (slice: Slice) => sliceValue(slice.value, total(), props.chart.format);
+  const value = (slice: Slice) => {
+    if (props.chart.format !== "percent") return String(slice.value);
+    if (slice.value <= 0) return "Not plotted";
+    if (legend.hidden().has(slice.key)) return "Hidden";
+    return `${(slice.value / total() * 100).toFixed(1)}%`;
+  };
   const hover = hoverReading(index => {
     const slice = rows()[index];
     return slice ? `${slice.key}: ${value(slice)}` : "";
@@ -240,7 +247,7 @@ function PolarChart(props: Source) {
   });
   const colors = computed<OrdinalScale>(() => {
     const key = pointed();
-    const dim = key !== null && !legend.hidden().has(key);
+    const dim = key !== null && rows().some(slice => slice.key === key);
     return { type: "ordinal", domain: all().map(item => String(item.slot)), range: all().map(item => dim && key !== item.key ? tint(ink(item.slot), 0.4) : ink(item.slot)) };
   });
   const listed = computed(() => wide() || expanded() ? all() : all().slice(0, 6));
@@ -256,8 +263,8 @@ function PolarChart(props: Source) {
       </Plot>
     </View>
     <Scroll scrollable={wide()} style={{ flex: wide() ? 1 : undefined, width: wide() ? undefined : "100%", height: wide() ? Math.min(296, all().length * 32) : undefined }}>
-      <Each of={listed()} key="index">{item => <LegendItem item={item()} hidden={legend.hidden().has(item().key)} active={active() === item().key}
-        value={value(item())} onPoint={pointed.set} toggle={legend.toggle} />}</Each>
+      <Each of={listed()} key="index">{item => <LegendItem item={item()} disabled={item().value <= 0} hidden={legend.hidden().has(item().key)} active={active() === item().key}
+        value={value(item())} onPoint={item().value > 0 ? pointed.set : undefined} toggle={legend.toggle} />}</Each>
       <If when={!wide() && all().length > 6}><MoreButton expanded={expanded()} label={expanded() ? "Show less" : "Show more"} onPress={() => expanded.update(open => !open)} /></If>
     </Scroll>
   </View>;

@@ -44,12 +44,25 @@ type FormScope = {
 const Scope = context<FormScope | undefined>(undefined);
 const layout: ViewStyle = { flexDirection: "column", minWidth: 0, gap: 24 };
 const emailAddress = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const groupedNumber = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?$/;
+const numberError = "Must be a number";
 const outside: Feedback = {
   error: () => undefined,
   required: () => false,
   check() {},
   clear() {},
 };
+
+export function parseNumber(text: string): number | null | undefined {
+  let literal = text.trim();
+  if (literal === "") return null;
+  if (literal.includes(",")) {
+    if (!groupedNumber.test(literal)) return undefined;
+    literal = literal.replace(/,/g, "");
+  }
+  const value = Number(literal);
+  return Number.isFinite(value) ? value : undefined;
+}
 
 function firstError(value: FieldValue, rules: Rules): string | undefined {
   if (value === null || value === "" || value === false) {
@@ -70,10 +83,9 @@ function firstError(value: FieldValue, rules: Rules): string | undefined {
       case "max": {
         const limit = rules[key];
         if (limit === false || limit === undefined) break;
-        numeric ??= typeof value === "number" ? value : typeof value === "string" ? Number.parseFloat(value) : NaN;
-        if (Number.isNaN(numeric)) {
-          if (key === "numeric") return "Must be a number";
-        } else if (typeof limit === "number") {
+        numeric ??= typeof value === "number" ? value : typeof value === "string" ? parseNumber(value) ?? NaN : NaN;
+        if (key === "numeric" && !Number.isFinite(numeric)) return numberError;
+        if (typeof limit === "number" && !Number.isNaN(numeric)) {
           if (key === "min" && !(numeric >= limit)) return `Must be at least ${limit}`;
           if (key === "max" && !(numeric <= limit)) return `Must be no more than ${limit}`;
         }
@@ -109,6 +121,7 @@ export function useField(
   label: () => string | undefined,
   rules: () => Rules | undefined,
   value: () => FieldValue,
+  numericText?: () => string | undefined,
 ): Feedback {
   const scope = Scope();
   if (!scope) return outside;
@@ -116,6 +129,12 @@ export function useField(
   const showingError = signal(false);
   const problem = computed(() => {
     const active = rules();
+    const text = numericText?.();
+    if (text !== undefined) {
+      const parsed = parseNumber(text);
+      if (parsed === undefined) return numberError;
+      if (parsed === null) return active && firstError(null, active);
+    }
     return active && firstError(value(), active);
   });
   function validate() {

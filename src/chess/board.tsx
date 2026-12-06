@@ -4,7 +4,8 @@ import {
 } from 'nsh'
 import { Button } from '../actions'
 import { color, type Look } from '../appearance'
-import { bestMove, lineProgress, newGame, positionInfo, replay, tryMove, type Move, type PieceSymbol, type Square } from './position'
+import { Chess } from './engine/chess'
+import { bestMove, lineProgress, positionInfoFromReplay, replay, tryMove, type Move, type PieceSymbol, type Square } from './position'
 
 export type ChessBoardProps = Look & {
   moves: readonly string[]
@@ -37,12 +38,14 @@ function words(input: unknown): string[] {
   const result: string[] = []
   function add(value: unknown) {
     if (typeof value === 'string') {
-      for (const word of value.split(/[\s,]+/)) if (word) result.push(word)
+      const tokens = value.match(/[^\s,]+/g)
+      if (tokens) for (const token of tokens) result.push(token)
+      else result.push('')
     } else if (Array.isArray(value)) {
       for (const item of value) add(item)
     } else if (value && typeof value === 'object' && 'from' in value && 'to' in value && typeof value.from === 'string' && typeof value.to === 'string') {
       result.push(value.from + value.to)
-    }
+    } else result.push('')
   }
   add(input)
   return result
@@ -54,9 +57,10 @@ function squareName(value: string): Square | undefined {
 }
 
 function arrowOf(text: string, fen: string): Arrow | undefined {
+  if (!text) return undefined
   const pair = /^([a-h][1-8])[-x]?([a-h][1-8])$/i.exec(text)
   if (pair) return { from: pair[1].toLowerCase() as Square, to: pair[2].toLowerCase() as Square }
-  return tryMove(newGame(fen), text) ?? undefined
+  return tryMove(new Chess(fen), text) ?? undefined
 }
 
 function indexOf(square: Square, flipped = false): number {
@@ -101,15 +105,26 @@ export function ChessBoard(props: ChessBoardProps) {
   const flipped = () => props.side === 'black'
   const side = () => flipped() ? 'b' : 'w'
   const order = () => flipped() ? blackOrder : whiteOrder
-  const start = () => typeof props.fen === 'string' && props.fen.trim() ? props.fen : undefined
   const position = computed(() => {
-    const result = replay(words(props.moves), start())
+    const result = replay(words(props.moves), props.fen)
     const { game } = result
     return { ...result, pieces: game.board().flat(), fen: game.fen(), turn: game.turn(), check: game.inCheck(), over: game.isGameOver() }
   })
   const pieceAt = (square: Square) => position().pieces[indexOf(square)]
-  const progress = computed(() => mode() === 'line' && props.line != null ? lineProgress(position().san, words(props.line), start()) : null)
-  const canMove = computed(() => !!props.onChange && mode() !== 'view' && !position().over && (mode() === 'free' || position().turn === side()) && !progress()?.done && progress()?.onLine !== false)
+  const target = computed(() => mode() === 'line' && props.line != null ? replay(words(props.line), props.fen) : null)
+  const progress = computed(() => {
+    const line = target()
+    return line && lineProgress(position(), line)
+  })
+  const warning = computed(() => {
+    const issue = position().issue
+    if (issue?.kind === 'fen') return 'Invalid starting FEN. Showing the game from the default starting position.'
+    if (issue?.kind === 'move') return `Stopped at ${issue.move || '(empty move)'}: not a legal move here.`
+    const lineIssue = target()?.issue
+    return lineIssue?.kind === 'move' ? `Invalid line at ${lineIssue.move || '(empty move)'}: not a legal move here.` : null
+  })
+  const writable = () => !!props.onChange && mode() !== 'view' && !position().issue && !target()?.issue
+  const canMove = computed(() => writable() && !position().over && (mode() === 'free' || position().turn === side()) && !progress()?.done && progress()?.onLine !== false)
   const selected = signal<Square | null>(null)
   const drag = signal<Drag | null>(null)
   const lifted = computed(() => drag()?.from)
@@ -127,9 +142,9 @@ export function ChessBoard(props: ChessBoardProps) {
     }
     return destinations
   })
-  const marked = computed(() => new Set(words(props.highlights).map(squareName).filter((s): s is Square => s !== undefined)))
+  const marked = computed(() => new Set(props.highlights == null ? undefined : words(props.highlights).map(squareName).filter((s): s is Square => s !== undefined)))
   const arrows = computed(() => {
-    const list = words(props.arrows), next = hint() ? progress()?.next : null
+    const list = props.arrows == null ? [] : words(props.arrows), next = hint() ? progress()?.next : null
     if (next) list.push(next)
     const fen = position().fen
     return list.map(a => arrowOf(a, fen)).filter((a): a is Arrow => a !== undefined)
@@ -151,11 +166,10 @@ export function ChessBoard(props: ChessBoardProps) {
 
   const reply = computed(() => {
     const p = position(), m = mode()
-    if (!props.onChange || p.over || p.turn === side()) return null
+    if (!writable() || p.over || p.turn === side()) return null
     if (m === 'computer') {
       const level = props.level === 'hard' || props.level === 'easy' ? levels[props.level] : levels.medium
-      const fen = start()
-      return { delay: 350, moves: p.san, choose: () => bestMove(p.san, fen, level.depth, level.jitter) }
+      return { delay: 350, moves: p.san, choose: () => bestMove(p.san, p.startFen, level.depth, level.jitter) }
     }
     const next = m === 'line' ? progress()?.next : null
     return next ? { delay: 450, moves: p.san, choose: () => next } : null
@@ -202,16 +216,26 @@ export function ChessBoard(props: ChessBoardProps) {
     const move = targets().get(to)
     if (move && move.from === d.from) play(move)
   }
+  const undoIndex = computed(() => {
+    if (!writable()) return -1
+    const { played } = position()
+    for (let i = played.length - 1; i >= 0; i--) {
+      if (mode() === 'free' || played[i].color === side()) return i
+    }
+    return -1
+  })
   function undo() {
-    const { played, san } = position()
-    if (!played.length) return
-    let n = played.length - 1
-    if (mode() !== 'free') while (n > 0 && played[n].color !== side()) n--
-    props.onChange?.(san.slice(0, n))
+    const index = undoIndex()
+    if (index >= 0) props.onChange?.(position().san.slice(0, index))
+  }
+  const canReset = () => writable() && position().played.length > 0
+  function reset() {
+    if (canReset()) props.onChange?.([])
   }
   const status = computed(() => {
     const p = position(), line = progress()
-    if (p.over) return positionInfo(p.san, start()).status
+    if (warning()) return 'Read-only'
+    if (p.over) return positionInfoFromReplay(p).status
     if (line && !line.onLine) return 'Off the line'
     if (line?.done) return 'Line complete'
     if (thinking()) return mode() === 'computer' ? 'Thinking…' : 'Opponent to move…'
@@ -317,18 +341,18 @@ export function ChessBoard(props: ChessBoardProps) {
           <View class="flex-row items-center gap-2">
             <If when={thinking()}><View class={`${reduceMotion() ? '' : 'animate-spin'} h-3 w-3 rounded-full border-2 border-border border-t-foreground`} accessibilityElementsHidden /></If>
             <Text accessibilityLiveRegion="polite" accessibilityLabel={hint() && progress()?.next ? `${status()}. Hint: ${progress()?.next}` : status()}
-              class="text-sm font-semibold text-foreground" style={{ color: wrong() ? color('danger') : progress()?.done || position().game.isCheckmate() ? color('success') : undefined }}>{status()}</Text>
+              class="text-sm font-semibold text-foreground" style={{ color: wrong() ? color('danger') : !warning() && (progress()?.done || position().game.isCheckmate()) ? color('success') : undefined }}>{status()}</Text>
           </View>
           <View class="flex-row flex-wrap gap-1">
             <If when={mode() === 'line' && progress()?.next && position().turn === side()}>
               <Button label="Hint" icon="lightbulb" size="sm" variant="outline" action={() => hint.update(shown => !shown)} />
             </If>
-            <Button label="Undo" icon="undo-2" size="sm" variant="outline" disabled={!props.onChange || !position().san.length} action={undo} />
-            <Button label="Reset" icon="rotate-ccw" size="sm" variant="outline" disabled={!props.onChange || !position().san.length} action={() => props.onChange?.([])} />
+            <Button label="Undo" icon="undo-2" size="sm" variant="outline" disabled={undoIndex() < 0} action={undo} />
+            <Button label="Reset" icon="rotate-ccw" size="sm" variant="outline" disabled={!canReset()} action={reset} />
           </View>
         </View>
       </If>
-      <If when={position().bad}>{bad => <Text class="text-xs" style={{ color: color('danger') }} role="alert">Stopped at {bad()}: not a legal move here.</Text>}</If>
+      <If when={warning()}>{message => <Text class="text-xs" style={{ color: color('danger') }} role="alert">{message()}</Text>}</If>
     </View>
   )
 }

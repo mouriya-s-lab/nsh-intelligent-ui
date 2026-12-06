@@ -100,7 +100,7 @@ function drawEffect(ctx: CanvasRenderingContext2D, f: FieldEffect) {
   }
 }
 
-export function battlefield(ctx: CanvasRenderingContext2D, size: CanvasSize, battle: Battle, card: Rule | null, aim: Position | null) {
+export function battlefield(ctx: CanvasRenderingContext2D, size: CanvasSize, battle: Battle, card: Rule | null, aim: Position | null, canDeploy: boolean) {
   ctx.scale(size.width / (WIDTH * TILE), size.height / (HEIGHT * TILE));
   ctx.textAlign = "center";
   if (card) {
@@ -127,9 +127,8 @@ export function battlefield(ctx: CanvasRenderingContext2D, size: CanvasSize, bat
   }
   ctx.globalAlpha = 1;
   if (card && aim) {
-    const okay = battle.players[0].elixir >= card.cost && battle.allowed(0, card, aim);
     const x = aim.x * TILE, y = aim.y * TILE;
-    ring(ctx, x, y, card.type === "S" ? card.range * TILE : 14, okay ? "#bbf68d" : "#ff9b91", 3);
+    ring(ctx, x, y, card.type === "S" ? card.range * TILE : 14, canDeploy ? "#bbf68d" : "#ff9b91", 3);
     ctx.fillStyle = "#192c30"; ctx.fillRect(x - 2, y - 5, 4, 10); ctx.fillRect(x - 5, y - 2, 10, 4);
   }
 }

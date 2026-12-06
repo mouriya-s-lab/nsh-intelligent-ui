@@ -9,7 +9,8 @@ const fillers = ["Knight", "Archers", "Fireball", "Skeletons", "Musketeer", "Gia
 
 export type Team = 0 | 1;
 export type Position = { x: number; y: number };
-export type Placement = "placed" | "elixir" | "zone" | "finished";
+type PlacementError = "elixir" | "zone" | "finished";
+export type Placement = "placed" | PlacementError;
 type Result = "Victory" | "Defeat" | "Draw";
 const other = (team: Team): Team => team === 0 ? 1 : 0;
 export const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(high, x));
@@ -99,7 +100,7 @@ export class Battle {
 
   announce(text: string) { this.message = text; this.messageUntil = this.time + 2.2; }
 
-  allowed(team: Team, card: Rule, p: Position) {
+  private inDeploymentZone(team: Team, card: Rule, p: Position) {
     if (p.x < 0 || p.x >= WIDTH || p.y < 0 || p.y >= HEIGHT) return false;
     if (card.type === "S" || card.extra.anywhere || bank(p.y) === team) return true;
     const leftLane = p.x < WIDTH / 2;
@@ -107,12 +108,17 @@ export class Battle {
       this.towers.some(t => t.team !== team && t.kind === "princess" && (t.x < WIDTH / 2) === leftLane && t.hp <= 0);
   }
 
-  play(team: Team, index: number, p: Position): Placement {
+  placementError(team: Team, card: Rule, p: Position): PlacementError | null {
     if (this.result !== null) return "finished";
+    if (this.players[team].elixir < card.cost) return "elixir";
+    return this.inDeploymentZone(team, card, p) ? null : "zone";
+  }
+
+  play(team: Team, index: number, p: Position): Placement {
     const side = this.players[team];
     const card = side.hand[index];
-    if (side.elixir < card.cost) return "elixir";
-    if (!this.allowed(team, card, p)) return "zone";
+    const error = this.placementError(team, card, p);
+    if (error !== null) return error;
     side.elixir -= card.cost;
     side.hand[index] = side.queue[0];
     side.queue.copyWithin(0, 1);
@@ -402,7 +408,7 @@ export class Battle {
       if (best >= 0) {
         const card = p.hand[best], defensiveBuilding = card.type === "B";
         const pos = { x: defensiveBuilding ? 9 : clamp(lead.x + (lead.x < 9 ? 0.5 : -0.5), 1, 17), y: defensiveBuilding ? 9.5 : lead.y + (6.5 - lead.y) * 0.45 };
-        if (!this.allowed(1, card, pos)) pos.y = NORTH - 1.5;
+        if (!this.inDeploymentZone(1, card, pos)) pos.y = NORTH - 1.5;
         if (this.play(1, best, pos) === "placed") return;
       }
     }

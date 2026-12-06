@@ -10,6 +10,8 @@ export type ArenaProps = Look & { cards: readonly string[]; opponent?: string };
 
 const opponents = ARCHETYPES.map(({ name }) => ({ value: name, title: name }));
 const slots = [0, 1, 2, 3] as const;
+const drawInterval = 1 / 30;
+const placementErrors = { elixir: "Not enough elixir", zone: "Outside the deployment zone", finished: "Match finished" };
 const aimActions = [
   { name: "left", label: "Aim one tile left" }, { name: "right", label: "Aim one tile right" },
   { name: "up", label: "Aim one tile up" }, { name: "down", label: "Aim one tile down" },
@@ -40,24 +42,31 @@ function Match(props: { game: Battle; opponent: string; changeOpponent: (name: s
   const next = computed(() => current().players[0].queue[0].name);
   const cards = slots.map(i => computed(() => current().players[0].hand[i]));
   const chosen = computed(() => { const i = selected(); return i === null ? null : cards[i](); });
+  const target = () => preview() ?? aim();
+  const placementError = computed(() => {
+    const card = chosen();
+    return card ? current().placementError(0, card, target()) : null;
+  });
   const announceAim = computed(() => {
-    const card = chosen(), p = aim();
+    const card = chosen();
     if (!card) return "Select a card in your hand first.";
-    crowns();
-    return `${card.name}, column ${Math.floor(p.x) + 1}, row ${Math.floor(p.y) + 1}. ${props.game.allowed(0, card, p) ? "Placement allowed" : "Outside the deployment zone"}.`;
+    const p = target(), error = placementError();
+    return `${card.name}, column ${Math.floor(p.x) + 1}, row ${Math.floor(p.y) + 1}. ${error === null ? "Placement allowed" : placementErrors[error]}.`;
   });
 
   effect(() => {
     const game = props.game;
     drag = null; selected.set(null); preview.set(null); aim.set({ x: 3.5, y: 22.5 });
-    let last: number | null = null, handle: number;
+    let last: number | undefined, sinceDraw = 0, handle: number;
     function frame(now: number) {
-      if (last === null) last = now;
-      const elapsed = (now - last) / 1000;
-      if (elapsed >= 1 / 30) {
-        const dt = Math.min(elapsed, 0.05), substeps = Math.ceil(dt / 0.025);
-        for (let i = 0; i < substeps; i++) game.step(dt / substeps);
-        last = now; redraw.update(n => n + 1);
+      const dt = Math.min((now - (last ?? now)) / 1000, 0.05);
+      last = now;
+      const substeps = Math.ceil(dt / 0.025);
+      for (let i = 0; i < substeps; i++) game.step(dt / substeps);
+      sinceDraw += dt;
+      if (sinceDraw >= drawInterval || game.result) {
+        sinceDraw %= drawInterval;
+        redraw.update(n => n + 1);
       }
       if (!game.result) handle = requestAnimationFrame(frame);
     }
@@ -87,7 +96,7 @@ function Match(props: { game: Battle; opponent: string; changeOpponent: (name: s
       case "right": case "ArrowRight": aim.set({ x: clamp(p.x + 1, 0.5, WIDTH - 0.5), y: p.y }); break;
       case "up": case "ArrowUp": aim.set({ x: p.x, y: clamp(p.y - 1, 0.5, HEIGHT - 0.5) }); break;
       case "down": case "ArrowDown": aim.set({ x: p.x, y: clamp(p.y + 1, 0.5, HEIGHT - 0.5) }); break;
-      case "deploy": place(s, p); break;
+      case "deploy": place(s, target()); break;
     }
   }
 
@@ -123,10 +132,10 @@ function Match(props: { game: Battle; opponent: string; changeOpponent: (name: s
           onPress={e => {
             const slot = selected();
             if (slot === null) return;
-            if (e.clickCount === 0) place(slot, aim());
+            if (e.clickCount === 0) place(slot, target());
             else if (field?.size.width && field.size.height) place(slot, { x: WIDTH * e.position.x / field.size.width, y: HEIGHT * e.position.y / field.size.height });
           }}
-          draw={(ctx, size) => battlefield(ctx, size, current(), chosen(), preview() ?? (focused() ? aim() : null))} />
+          draw={(ctx, size) => battlefield(ctx, size, current(), chosen(), preview() || focused() ? target() : null, placementError() === null)} />
         <If when={message() && !result()}><View accessibilityLiveRegion="polite" style={{ position: "absolute", top: "34%", alignSelf: "center", pointerEvents: "none", backgroundColor: "#172430ed", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}><Text style={{ color: "white", fontWeight: 600 }}>{message()}</Text></View></If>
         <If when={result()}><View style={{ ...layer, alignItems: "center", justifyContent: "center", backgroundColor: "#14202cbb", gap: 8 }}>
           <Text accessibilityLiveRegion="polite" style={{ color: "#fff8e5", fontWeight: 700, fontSize: 28 }}>{result()}</Text>

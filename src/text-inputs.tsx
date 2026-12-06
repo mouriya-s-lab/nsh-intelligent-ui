@@ -1,7 +1,7 @@
 import { batch, effect, fontScale, signal, Text, token, View, type InputRef } from "nsh";
 import { Input as NativeInput } from "nsh/base";
 import type { Look } from "./appearance";
-import { useField, type Rules } from "./form";
+import { parseNumber, useField, type Rules } from "./form";
 
 type FieldProps = Look & {
   name?: string;
@@ -32,7 +32,24 @@ type EditorProps = {
 };
 
 function Editor(props: EditorProps) {
-  const field = useField(() => props.field.name, () => props.field.label, () => props.field.rules, () => props.field.value);
+  const field = useField(
+    () => props.field.name,
+    () => props.field.label,
+    () => props.field.rules,
+    () => props.field.value,
+    () => props.numeric ? props.text : undefined,
+  );
+  const nativeEdit = signal<string>();
+  function change(text: string) {
+    const previousText = props.text;
+    const previousValue = props.field.value;
+    props.edit(text);
+    if (!Object.is(previousValue, props.field.value)) field.clear();
+    if (text !== previousText && props.text === previousText) {
+      nativeEdit.set(text);
+      nativeEdit.set(undefined);
+    }
+  }
   let input: InputRef;
   const description = () => {
     const error = field.error();
@@ -54,7 +71,7 @@ function Editor(props: EditorProps) {
       </If>
       <NativeInput
         ref={(node) => { input = node; }}
-        value={props.text}
+        value={nativeEdit() ?? props.text}
         readonly={!props.editable}
         multiline={props.rows !== undefined}
         keyboardType={props.numeric ? "decimal-pad" : "default"}
@@ -76,7 +93,7 @@ function Editor(props: EditorProps) {
           textAlignVertical: props.rows === undefined ? "center" : "top",
         }}
         focusStyle={{ borderColor: token(field.error() ? "destructive" : "ring") }}
-        onChange={({ value }) => { field.clear(); props.edit(value); }}
+        onChange={({ value }) => change(value)}
         onBlur={() => { props.finish?.(); field.check(); }}
       />
       <If when={field.error()}>
@@ -116,8 +133,8 @@ export function Input(props: InputProps) {
       props.onChange?.(text);
       return;
     }
-    const next = text.trim() === "" ? null : Number(text.replace(/,/g, ""));
-    if (next !== null && !Number.isFinite(next)) {
+    const next = parseNumber(text);
+    if (next === undefined) {
       draft.set({ text, forValue: props.value });
       return;
     }

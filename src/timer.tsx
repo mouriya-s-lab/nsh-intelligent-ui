@@ -24,24 +24,36 @@ export function Timer(props: TimerProps) {
   const session = signal<Countdown>({ mode: 'idle' })
   const remaining = computed(() => {
     const seconds = props.seconds
-    return Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : null
   })
-  const display = computed(() => clock(remaining()))
+  const available = computed(() => remaining() !== null)
+  const display = computed(() => {
+    const seconds = remaining()
+    return seconds === null ? 'Unavailable' : clock(seconds)
+  })
 
   effect(() => {
     const current = session()
+    if (current.mode === 'idle') return
+    if (!available()) {
+      session.set({ mode: 'idle' })
+      return
+    }
     if (current.mode !== 'running') return
     const interval = setInterval(() => {
-      const next = Math.max(remaining() - 1, 0)
-      props.onChange(next)
-      if (next === 0) session.set({ mode: 'paused', resetTo: current.resetTo })
+      const seconds = remaining()
+      if (seconds === null) return
+      if (seconds <= 1) session.set({ mode: 'paused', resetTo: current.resetTo })
+      if (seconds > 0) props.onChange(seconds - 1)
     }, 1000)
     return () => clearInterval(interval)
   })
 
   function toggle() {
     const current = session()
-    if (current.mode === 'idle') session.set({ mode: 'running', resetTo: remaining() })
+    const seconds = remaining()
+    if (seconds === null || seconds === 0) return
+    if (current.mode === 'idle') session.set({ mode: 'running', resetTo: seconds })
     else session.set({ mode: current.mode === 'running' ? 'paused' : 'running', resetTo: current.resetTo })
   }
 
@@ -83,10 +95,10 @@ export function Timer(props: TimerProps) {
       </View>
       <View class="flex-row gap-2">
         <Button
-          label={session().mode === 'running' ? 'Pause' : session().mode === 'paused' && remaining() > 0 ? 'Resume' : 'Start'}
+          label={session().mode === 'running' ? 'Pause' : session().mode === 'paused' && (remaining() ?? 0) > 0 ? 'Resume' : 'Start'}
           icon={session().mode === 'running' ? 'pause' : 'play'}
           size="sm"
-          disabled={props.disabled || remaining() === 0}
+          disabled={props.disabled || !remaining()}
           action={toggle}
         />
         <Button
@@ -94,7 +106,7 @@ export function Timer(props: TimerProps) {
           icon="rotate-ccw"
           size="sm"
           variant="ghost"
-          disabled={props.disabled || session().mode === 'idle'}
+          disabled={props.disabled || !available() || session().mode === 'idle'}
           action={reset}
         />
       </View>

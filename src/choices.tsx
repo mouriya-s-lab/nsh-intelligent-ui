@@ -42,18 +42,19 @@ function optionDescription(option: RadioOption) {
   return typeof option === "string" ? undefined : option.description;
 }
 
-function useChoice(props: ValidatedChoice) {
-  const field = useField(() => props.name, () => props.label, () => props.rules, () => props.value);
+function selectedRadioValue(props: RadioGroupProps | SegmentedControlProps) {
+  const value = props.value;
+  return value !== "" && props.options.some((option) => optionValue(option) === value) ? value : "";
+}
+
+function useChoice(props: ValidatedChoice, value: () => string) {
+  const field = useField(() => props.name, () => props.label, () => props.rules, value);
   const errorNode = signal<ViewRef | null>(null);
   function accessibleName(fallback?: string) {
     const label = props.accessibilityLabel || props.label || props.name || fallback;
     return field.required() ? (label ? `${label}, required` : "Required") : label;
   }
-  function choose(value: string) {
-    field.clear();
-    props.onChange?.(value);
-  }
-  return { field, errorNode, accessibleName, choose };
+  return { field, errorNode, accessibleName };
 }
 
 function ChoiceField(props: Look & {
@@ -84,12 +85,12 @@ function ChoiceField(props: Look & {
 }
 
 export function Select(props: SelectProps) {
-  const choice = useChoice(props);
   const items = computed(() => props.options.map((option) => ({ value: optionValue(option), title: optionLabel(option) })));
   const selected = computed(() => {
     const value = props.value;
     return value === "" ? undefined : items().find((item) => item.value === value);
   });
+  const choice = useChoice(props, () => selected()?.value ?? "");
   const placeholder = () => props.placeholder ?? "Choose…";
   return (
     <ChoiceField
@@ -104,12 +105,12 @@ export function Select(props: SelectProps) {
       <NativeSelect
         class="min-w-0 max-w-full self-stretch"
         items={items()}
-        value={props.value || null}
+        value={selected()?.value ?? null}
         placeholder={placeholder()}
         accessibilityLabel={choice.accessibleName(placeholder())}
         accessibilityState={{ invalid: !!choice.field.error() }}
         accessibilityDescribedBy={choice.field.error() ? choice.errorNode() : null}
-        onChange={({ value }) => { if (value) choice.choose(value); }}
+        onChange={({ value }) => { if (value) props.onChange?.(value); }}
         popupClass="max-w-full rounded-xl border border-border bg-popover p-1 shadow-md"
         backdropClass="bg-black/30"
         itemClass="group min-w-0 rounded-lg px-3 py-2 focus:bg-accent selected:bg-muted"
@@ -157,7 +158,7 @@ const radioLayouts = {
 };
 
 export function RadioGroup(props: RadioGroupProps) {
-  const choice = useChoice(props);
+  const choice = useChoice(props, () => selectedRadioValue(props));
   const layout = () => radioLayouts[props.variant ?? "list"];
   return (
     <ChoiceField
@@ -182,7 +183,7 @@ export function RadioGroup(props: RadioGroupProps) {
               accessibilityLabel={optionLabel(option())}
               accessibilityDescription={optionDescription(option())}
               class={`group min-w-0 focus-visible:ring-2 focus-visible:ring-ring ${layout().radio}`}
-              onChange={() => choice.choose(optionValue(option()))}
+              onChange={() => props.onChange?.(optionValue(option()))}
             >
               <If when={platform.idiom !== "terminal" && (props.variant ?? "list") === "list"}>
                 <View accessibilityElementsHidden class="size-[17px] shrink-0 items-center justify-center rounded-full border border-muted-foreground group-checked:border-foreground">
@@ -204,7 +205,7 @@ export function RadioGroup(props: RadioGroupProps) {
 }
 
 export function SegmentedControl(props: SegmentedControlProps) {
-  const field = useField(() => props.name, () => undefined, () => undefined, () => props.value);
+  useField(() => props.name, () => undefined, () => undefined, () => selectedRadioValue(props));
   return (
     <Scroll
       horizontal
@@ -212,7 +213,6 @@ export function SegmentedControl(props: SegmentedControlProps) {
       class={`min-w-0 max-w-full rounded-full bg-muted ${props.block ? "w-full self-stretch" : "w-fit self-start"} ${props.class ?? ""}`}
       contentClass={props.block ? "flex-row grow" : "flex-row"}
       style={props.style}
-      onFocusOut={field.check}
     >
       <NativeRadioGroup
         axis="horizontal"
@@ -224,7 +224,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
             <Radio
               checked={props.value === optionValue(option())}
               class={`group shrink-0 items-center justify-center rounded-full px-3 py-1.5 focus-visible:ring-2 focus-visible:ring-ring checked:bg-background checked:shadow-sm ${props.block ? "grow" : ""}`}
-              onChange={() => { field.clear(); props.onChange?.(optionValue(option())); }}
+              onChange={() => props.onChange?.(optionValue(option()))}
             >
               <Text class="line-clamp-1 text-[13px] text-muted-foreground group-checked:font-medium group-checked:text-foreground">
                 {optionLabel(option())}

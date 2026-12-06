@@ -1,8 +1,8 @@
-import { colorScheme, token, type ViewStyle } from "nsh";
+import { colorScheme, token, type StyleProp, type ViewStyle } from "nsh";
 
-export interface Look {
+export interface Look<S = ViewStyle> {
   class?: string;
-  style?: ViewStyle;
+  style?: StyleProp<S>;
 }
 
 export type Radius = "sm" | "md" | "lg" | "xl" | "full" | number;
@@ -29,6 +29,14 @@ const status = {
   pink: ["#9b3c73", "#f8e2ef", "#f1a4d0", "#482339"],
 } as const;
 
+const cssNumber = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?`;
+const hue = `${cssNumber}(?:deg|grad|rad|turn)?`;
+const alpha = `${cssNumber}%?`;
+const channel = `(?:${alpha}|none)`;
+const modernHsl = `(?:${hue}|none)\\s+${channel}\\s+${channel}(?:\\s*/\\s*${channel})?`;
+const legacyHsl = `${hue}\\s*,\\s*${cssNumber}%\\s*,\\s*${cssNumber}%(?:\\s*,\\s*${alpha})?`;
+const hslLiteral = new RegExp(`^hsla?\\(\\s*(?:${modernHsl}|${legacyHsl})\\s*\\)$`, "i");
+
 export function color(value?: string, background = false): string | undefined {
   switch (value) {
     case undefined: return undefined;
@@ -46,6 +54,10 @@ export function color(value?: string, background = false): string | undefined {
     case "chart6": return colorScheme() === "dark" ? "#d2a1de" : "#865093";
     case "info": case "success": case "warning": case "danger": case "purple": case "pink":
       return status[value][(colorScheme() === "dark" ? 2 : 0) + (background ? 1 : 0)];
-    default: return /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgb|hsl|oklch)a?\([\d.%+,/\s-]+\))$/i.test(value.trim()) ? value.trim() : undefined;
+    default: {
+      const literal = value.trim();
+      if (/^(?:#[\da-f]{3,8}|[a-z]+|(?:rgb|hsl|oklch)a?\([\d.%+,/\s-]+\))$/i.test(literal)) return literal;
+      return hslLiteral.test(literal) ? literal.toLowerCase().replace(/\bnone\b/g, "0") : undefined;
+    }
   }
 }

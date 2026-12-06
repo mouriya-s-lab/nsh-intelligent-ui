@@ -2,7 +2,7 @@ import { computed, Image, View } from "nsh"
 import { color, type Look } from "./appearance"
 import { fallbackGlyph, geometry, glyphByName, glyphByWordOrder, maxNameLength } from "./icons/catalog"
 
-export type GlyphProps = { name: string; size?: number; color?: string }
+export type GlyphProps = { name: string; size?: number | "100%"; color?: string }
 export type IconProps = Look & { name: string; size?: "sm" | "md" | "lg" | "xl"; color?: string }
 
 const points = { sm: 14, md: 18, lg: 24, xl: 32 }
@@ -55,7 +55,7 @@ export function Glyph(props: GlyphProps) {
     <If when={source()}>
       {(url) => <Image src={url()} fadeDuration={0} accessible={false} accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={{ width: props.size ?? 18, height: props.size ?? 18, flexShrink: 0, tintColor: color(props.color) ?? "currentColor" }} />}
+        style={{ width: props.size ?? 18, height: props.size ?? 18, objectFit: "contain", flexShrink: 0, tintColor: color(props.color) ?? "currentColor" }} />}
     </If>
   )
 }
@@ -63,8 +63,11 @@ export function Glyph(props: GlyphProps) {
 export function Icon(props: IconProps) {
   const size = () => points[props.size ?? "md"] ?? points.md
   return (
-    <View class={props.class} style={{ width: size(), height: size(), alignItems: "center", justifyContent: "center", flexShrink: 0, ...props.style }}>
-      <Glyph name={props.name} size={size()} color={props.color} />
+    <View class={props.class} style={[
+      { width: size(), height: size(), alignItems: "center", justifyContent: "center", flexShrink: 0 },
+      props.style,
+    ]}>
+      <Glyph name={props.name} size="100%" color={props.color} />
     </View>
   )
 }

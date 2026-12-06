@@ -7,13 +7,13 @@ import { Icon } from './icons'
 type Action = Look & {
   action?: () => void
   disabled?: boolean
+  submit?: boolean
 }
 
-type FormAction = Action & { submit?: boolean }
 type Variant = 'solid' | 'outline' | 'soft' | 'ghost'
 type Tone = 'primary' | 'danger' | 'success'
 
-export type ButtonProps = FormAction & {
+export type ButtonProps = Action & {
   label: string
   variant?: Variant
   color?: Tone
@@ -22,7 +22,7 @@ export type ButtonProps = FormAction & {
   block?: boolean
 }
 
-export type IconButtonProps = FormAction & {
+export type IconButtonProps = Action & {
   icon: string
   label?: string
   variant?: Exclude<Variant, 'soft'>
@@ -37,12 +37,12 @@ export type PressableProps = Action & {
   radius?: Radius
 }
 
-function useButtonAction(props: FormAction) {
+function useButtonAction(props: Action, submitWhenActionless = false) {
   const submit = useFormSubmit()
-  const send = () => props.action?.()
+  const runAction = () => props.action?.()
   return () => {
-    if (props.submit ?? !props.action) submit(send)
-    else send()
+    if (props.submit ?? (submitWhenActionless && !props.action)) submit(runAction)
+    else runAction()
   }
 }
 
@@ -66,7 +66,7 @@ function buttonInk(variant: Variant, tone: Tone = 'primary') {
 }
 
 export function Button(props: ButtonProps) {
-  const activate = useButtonAction(props)
+  const activate = useButtonAction(props, true)
   const variant = () => props.variant ?? 'solid'
   const size = () => props.size ?? 'md'
   const ink = () => buttonInk(variant(), props.color)
@@ -114,13 +114,14 @@ function tileState(alpha: string, scale: number): ViewStyle {
 }
 
 export function Pressable(props: PressableProps) {
+  const activate = useButtonAction(props)
   return (
     <NativeButton
       accessibilityLabel={props.label}
       accessibilityState={{ pressed: props.selected }}
       selected={props.selected}
       disabled={props.disabled}
-      onPress={() => props.action?.()}
+      onPress={activate}
       class={`${control} relative flex-col min-w-0 ${props.class ?? ''}`}
       style={[{
         padding: props.padding !== undefined && Number.isFinite(props.padding) ? Math.max(0, props.padding) * 4 : undefined,

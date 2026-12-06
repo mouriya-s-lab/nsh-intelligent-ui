@@ -105,7 +105,7 @@ function videoSource(video: string) {
     const url = URL.parse(value.includes('://') ? value : `https://${value.replace(/^\/\//, '')}`)
     if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.port) return null
     if (url.hostname === 'youtu.be') id = /^\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? null
-    else if (/^(?:(?:www|m)\.)?youtube\.com$/.test(url.hostname) || url.hostname === playerHost || url.hostname === 'youtube-nocookie.com') {
+    else if (/^(?:(?:www|m|music)\.)?youtube\.com$/.test(url.hostname) || url.hostname === playerHost || url.hostname === 'youtube-nocookie.com') {
       id = url.pathname === '/watch' ? url.searchParams.get('v') : /^\/(?:embed|shorts)\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? null
     } else return null
     if (!id || !idPattern.test(id)) return null

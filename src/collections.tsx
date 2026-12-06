@@ -1,4 +1,4 @@
-import { computed, Text as NativeText, View, windowSize, type JSX } from "nsh";
+import { computed, platform, Text as NativeText, View, windowSize, type JSX } from "nsh";
 import { Table as NativeTable, TableBody, TableCell, TableHead, TableHeader, TableRow } from "nsh/base";
 import type { Look } from "./appearance";
 import { Text } from "./typography";
@@ -99,7 +99,10 @@ function Marker(props: { custom: string; mode: ListMarker; ordinal: number; lane
   const label = computed(() => props.custom && !badge() ? props.custom : undefined);
   const diameter = () => props.timeline ? 9 : 5;
   return (
-    <View style={{ width: props.lane.width, marginRight: props.lane.gap, minHeight: 24, flexShrink: 0, position: "relative" }}>
+    <View
+      accessibilityElementsHidden={platform.os === "web" && !props.custom}
+      style={{ width: props.lane.width, marginRight: props.lane.gap, minHeight: 24, flexShrink: 0, position: "relative" }}
+    >
       <If when={label()}>
         {(text) => <NativeText class="text-[13px] text-muted-foreground tabular-nums" style={{ lineHeight: 24 }}>{text()}</NativeText>}
       </If>
@@ -147,7 +150,11 @@ function ListRow(props: { item: JSX.Element; index: number; last: boolean; mode:
     return item !== undefined && hasDetail(item);
   };
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", position: "relative", paddingBottom: props.timeline ? (props.last ? 0 : 18) : rich() ? 4 : 0 }}>
+    <View
+      web={{ element: "li" }}
+      role={platform.os === "web" ? undefined : "group"}
+      style={{ flexDirection: "row", alignItems: "flex-start", position: "relative", paddingBottom: props.timeline ? (props.last ? 0 : 18) : rich() ? 4 : 0 }}
+    >
       <If when={props.timeline && !props.last && (props.mode !== "none" || props.lane.wide)}>
         <View accessibilityElementsHidden class="bg-border" style={{ position: "absolute", left: props.lane.spine - 0.5, top: 26, bottom: 2, width: 1, pointerEvents: "none" }} />
       </If>
@@ -177,7 +184,13 @@ export function List(props: ListProps) {
     return i;
   });
   return (
-    <View role="list" accessibilityLabel={props.accessibilityLabel} class={props.class} style={{ gap: props.timeline ? 0 : 10, ...props.style }}>
+    <View
+      web={{ element: mode() === "number" ? "ol" : "ul" }}
+      role="list"
+      accessibilityLabel={props.accessibilityLabel}
+      class={props.class}
+      style={[{ gap: props.timeline ? 0 : 10 }, props.style]}
+    >
       <Each of={items()} key="index">
         {(item, index) => (
           <If when={item() != null}>

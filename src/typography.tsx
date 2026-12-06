@@ -2,8 +2,9 @@ import { Text as NativeText, View, windowSize, type JSX, type TextStyle } from "
 import { Link as NativeLink } from "nsh/base";
 import { color, type Look } from "./appearance";
 import { Glyph } from "./icons";
+import { useTextInk } from "./layout";
 
-type TextLook = Look & { style?: TextStyle };
+type TextLook = Look<TextStyle>;
 type Content<T = string> = { text: T; children?: never } | { text?: never; children: JSX.Element };
 type InlineContent = string | readonly JSX.Element[];
 
@@ -57,11 +58,14 @@ function webDestination(value: string) {
   return url && (url.protocol === "https:" || url.protocol === "http:") ? { href, hostname: url.hostname } : null;
 }
 
+function CodeSpan(props: { text: string }) {
+  const ink = useTextInk();
+  return <NativeText class={`font-mono ${ink().surface}`} style={{ fontSize: "0.88em", borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 }}>{props.text}</NativeText>;
+}
+
 function mark(match: RegExpMatchArray, strong: number): JSX.Element {
   const [, code, bold, strike, emphasis, label, url] = match;
-  if (code !== undefined) {
-    return <NativeText class="font-mono" style={{ fontSize: "0.88em", borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1, backgroundColor: color("surface", true) }}>{code}</NativeText>;
-  }
+  if (code !== undefined) return <CodeSpan text={code} />;
   if (bold !== undefined) {
     return <NativeText web={{ element: "strong" }} style={{ fontWeight: strong }}>{inline(bold.slice(2, -2), strong)}</NativeText>;
   }
@@ -112,12 +116,13 @@ function headingClass(size: keyof typeof headings): string {
 }
 
 export function Title(props: TitleProps) {
+  const ink = useTextInk();
   return (
     <NativeText
       role="header"
       accessibilityLevel={headings[props.size ?? "md"].level}
-      class={withClass(headingClass(props.size ?? "md"), props.class)}
-      style={[{ color: color(props.color) ?? color("ink") }, props.style]}
+      class={withClass(`${ink().primary} ${headingClass(props.size ?? "md")}`, props.class)}
+      style={[{ color: color(props.color) }, props.style]}
     >
       {content(props, 900)}
     </NativeText>
@@ -146,11 +151,12 @@ export function Text(props: TextProps) {
 }
 
 export function Caption(props: CaptionProps) {
+  const ink = useTextInk();
   return (
     <NativeText
       web={{ element: "p" }}
-      class={withClass("text-[12px] leading-[1.6]", props.class)}
-      style={[{ color: color(props.color) ?? color("muted") }, props.style]}
+      class={withClass(`text-[12px] leading-[1.6] ${ink().secondary}`, props.class)}
+      style={[{ color: color(props.color) }, props.style]}
     >
       {content(props, 640)}
     </NativeText>
@@ -158,19 +164,21 @@ export function Caption(props: CaptionProps) {
 }
 
 export function Label(props: LabelProps) {
+  const ink = useTextInk();
   return (
     <NativeText
-      class={withClass("text-[16px] leading-[1.5] font-[440] tracking-[-0.16px]", props.class)}
-      style={[{ color: color("ink") }, props.style]}
+      class={withClass(`text-[16px] leading-[1.5] font-[440] tracking-[-0.16px] ${ink().primary}`, props.class)}
+      style={props.style}
     >
       {props.text ?? props.children}
     </NativeText>
   );
 }
 
-function badgeColor(tone: BadgeProps["color"], background = false): string | undefined {
-  const token = !tone || tone === "neutral" ? (background ? "info" : "ink") : tone;
-  return color(token, background);
+function badgeTone(tone: BadgeProps["color"]) {
+  const neutral = !tone || tone === "neutral";
+  const ink = neutral ? "text-foreground" : `text-[${color(tone)}]`;
+  return `${ink} bg-[${color(neutral ? "info" : tone, true)}]`;
 }
 
 export function Badge(props: BadgeProps) {
@@ -180,15 +188,15 @@ export function Badge(props: BadgeProps) {
       role="text"
       accessibilityLabel={props.text}
       copyText={props.text}
-      class={withClass("w-fit max-w-full min-h-[26px] flex-row items-center gap-[5px] px-[10px] py-[3px] rounded-full", props.class)}
-      style={[{ backgroundColor: badgeColor(props.color, true) }, props.style]}
+      class={withClass(`w-fit max-w-full min-h-[26px] flex-row items-center gap-[5px] px-[10px] py-[3px] rounded-full ${badgeTone(props.color)}`, props.class)}
+      style={props.style}
     >
       <If when={props.icon}>{icon => (
         <View accessibilityElementsHidden class="shrink-0" style={{ marginLeft: -2 }}>
-          <Glyph name={icon()} size={14} color={badgeColor(props.color)} />
+          <Glyph name={icon()} size={14} color="currentColor" />
         </View>
       )}</If>
-      <NativeText class="min-w-0 shrink" style={{ color: badgeColor(props.color), fontSize: 13, lineHeight: 18, fontWeight: 560, numberOfLines: 1 }}>
+      <NativeText class="min-w-0 shrink" style={{ fontSize: 13, lineHeight: 18, fontWeight: 560, numberOfLines: 1 }}>
         {props.text}
       </NativeText>
     </View>
@@ -213,18 +221,16 @@ export function Link(props: LinkProps) {
 }
 
 export function Quote(props: QuoteProps) {
+  const ink = useTextInk();
   return (
     <View
       web={{ element: "blockquote" }}
-      class={withClass("flex-col gap-[4px] px-[16px] py-[14px]", props.class)}
-      style={[
-        { borderLeftWidth: 3, borderLeftColor: color("ink"), borderTopRightRadius: 12, borderBottomRightRadius: 12, backgroundColor: color("surface", true) },
-        props.style,
-      ]}
+      class={withClass(`flex-col gap-[4px] px-[16px] py-[14px] border-l-[3px] border-l-current rounded-r-[12px] ${ink().primary} ${ink().surface}`, props.class)}
+      style={props.style}
     >
       <NativeText web={{ element: "p" }} class="text-[16px] leading-[1.6]">{content(props, 700)}</NativeText>
       <If when={props.cite}>{cite => (
-        <NativeText class="text-[13px] not-italic" style={{ color: color("muted") }}>{inlinePart(cite(), 700)}</NativeText>
+        <NativeText class={`text-[13px] not-italic ${ink().secondary}`}>{inlinePart(cite(), 700)}</NativeText>
       )}</If>
     </View>
   );

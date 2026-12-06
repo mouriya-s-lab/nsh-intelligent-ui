@@ -62,11 +62,10 @@ export function Svg(props: SvgProps): JSX.Element {
       width: dimension(props.width) ?? "100%", height: dimension(props.height),
       maxWidth: props.width == null && width > 0 ? Math.max(280, width * 1.5) : "100%",
       aspectRatio: width > 0 && height > 0 ? width / height : undefined,
-      ...props.style,
     };
   }
   return (
-    <View class={props.class} style={layout()} accessible={!!label()} role={label() ? "image" : undefined}
+    <View class={props.class} style={[layout(), props.style]} accessible={!!label()} role={label() ? "image" : undefined}
       accessibilityLabel={label()} accessibilityElementsHidden={!label()} focusable={false}>
       <Drawing.Provider value={prepare}>{props.children}</Drawing.Provider>
     </View>
