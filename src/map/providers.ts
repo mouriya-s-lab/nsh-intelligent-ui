@@ -174,7 +174,8 @@ function geometryFrom(data: unknown): Position[] | undefined {
   if (!Array.isArray(points) || points.length < 2 || points.length > 65536) return undefined
   const line: Position[] = []
   for (const point of points) {
-    if (!Array.isArray(point) || point.length !== 2) return undefined
+    if (!Array.isArray(point) || (point.length !== 2 && point.length !== 3)) return undefined
+    if (point.length === 3 && !Number.isFinite(point[2])) return undefined
     const [lng, lat] = point
     if (typeof lat !== 'number' || typeof lng !== 'number' || !validCoordinate(lat, lng)) return undefined
     line.push([lng, lat])

@@ -84,9 +84,9 @@ function installRoute(map: LibreMap, state: ViewerState) {
   }
 }
 
-type Pin = { marker: Marker, button: HTMLButtonElement, badge: HTMLSpanElement, label: HTMLSpanElement, place?: Place }
+type Pin = { marker: Marker, button: HTMLButtonElement, badge: HTMLSpanElement, label: HTMLSpanElement, place: Place | undefined }
 
-function makePin(map: LibreMap, ordinal: number, api: PageApi): Pin {
+function makePin(map: LibreMap, api: PageApi): Pin {
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'nsh-map-pin'
@@ -97,9 +97,10 @@ function makePin(map: LibreMap, ordinal: number, api: PageApi): Pin {
   label.className = 'nsh-map-pin-label'
   button.append(badge, label)
   const marker = new Marker({ element: button, anchor: 'center' })
+  const pin: Pin = { marker, button, badge, label, place: undefined }
   button.addEventListener('click', event => {
     event.stopPropagation()
-    api.select(ordinal)
+    if (pin.place) api.select(pin.place.label)
   })
   button.addEventListener('dblclick', event => event.stopPropagation())
   button.addEventListener('focus', () => {
@@ -108,7 +109,7 @@ function makePin(map: LibreMap, ordinal: number, api: PageApi): Pin {
     const { clientWidth, clientHeight } = map.getContainer()
     if (x < 0 || x > clientWidth || y < 0 || y > clientHeight) map.panTo(center, { animate: false })
   })
-  return { marker, button, badge, label }
+  return pin
 }
 
 function syncPins(map: LibreMap, pins: Map<number, Pin>, state: ViewerState, api: PageApi) {
@@ -118,7 +119,7 @@ function syncPins(map: LibreMap, pins: Map<number, Pin>, state: ViewerState, api
     visible.add(ordinal)
     let pin = pins.get(ordinal)
     if (!pin) {
-      pin = makePin(map, ordinal, api)
+      pin = makePin(map, api)
       pins.set(ordinal, pin)
     }
     const before = pin.place
@@ -138,11 +139,12 @@ function syncPins(map: LibreMap, pins: Map<number, Pin>, state: ViewerState, api
     }
     const pressed = String(label === state.selected)
     if (pin.button.getAttribute('aria-pressed') !== pressed) pin.button.setAttribute('aria-pressed', pressed)
-    if (!before) pin.marker.addTo(map)
     pin.place = place
+    if (!before) pin.marker.addTo(map)
   }
   for (const [ordinal, pin] of pins) {
     if (visible.has(ordinal)) continue
+    pin.place = undefined
     if (document.activeElement === pin.button) map.getCanvas().focus({ preventScroll: true })
     pin.marker.remove()
     pins.delete(ordinal)
@@ -173,7 +175,7 @@ function viewer(initial: ViewerState, camera: Camera | undefined, api: PageApi) 
   const pins = new Map<number, Pin>()
   const surface = map.getContainer()
   const events = new AbortController()
-  let pendingFit = !camera
+  let framing: Camera['framing'] | 'pending-fit' = camera?.framing ?? 'pending-fit'
   let phase: 'worker' | 'frame' | 'ready' | 'closed' = 'worker'
   let tileReady = false
   let reported: BasemapStatus | undefined
@@ -208,9 +210,11 @@ function viewer(initial: ViewerState, camera: Camera | undefined, api: PageApi) 
     report()
   }
   function fit() {
-    if (!pendingFit || !surface.clientWidth || !surface.clientHeight) return
-    pendingFit = false
+    framing = 'pending-fit'
+    if (!surface.clientWidth || !surface.clientHeight) return
     framePlaces(map, state.places)
+    framing = 'fit'
+    sendCamera()
   }
   function gestures() {
     const cooperative = !state.expanded && coarse.matches
@@ -220,8 +224,8 @@ function viewer(initial: ViewerState, camera: Camera | undefined, api: PageApi) 
     }
   }
   function sendCamera() {
-    if (phase === 'closed' || pendingFit) return
-    api.camera({ center: map.getCenter().wrap().toArray(), zoom: map.getZoom() })
+    if (phase === 'closed' || framing === 'pending-fit') return
+    api.camera({ center: map.getCenter().wrap().toArray(), zoom: map.getZoom(), framing })
   }
 
   map.on('style.load', () => {
@@ -257,8 +261,13 @@ function viewer(initial: ViewerState, camera: Camera | undefined, api: PageApi) 
     changeStyle()
   })
   map.on('webglcontextlost', () => fatal('The map lost its WebGL rendering context.'))
+  map.on('dragstart', event => {
+    if (!event.originalEvent) return
+    framing = 'manual'
+    sendCamera()
+  })
   map.on('moveend', sendCamera)
-  map.on('resize', fit)
+  map.on('resize', () => { if (framing === 'pending-fit') fit() })
   window.addEventListener('pagehide', dispose, { once: true, signal: events.signal })
   coarse.addEventListener('change', gestures, { signal: events.signal })
   document.addEventListener('keydown', event => {
@@ -267,7 +276,6 @@ function viewer(initial: ViewerState, camera: Camera | undefined, api: PageApi) 
       if (!event.repeat) api.collapse()
     } else if (event.key === 'Home' && event.target === map.getCanvas()) {
       event.preventDefault()
-      pendingFit = true
       fit()
     }
   }, { signal: events.signal })
@@ -293,11 +301,10 @@ function viewer(initial: ViewerState, camera: Camera | undefined, api: PageApi) 
     }
     if (before.expanded !== next.expanded) gestures()
     syncPins(map, pins, state, api)
-    if (before.fitRequest !== next.fitRequest || before.places.length !== next.places.length ||
-        next.places.some((p, i) => p.lng !== before.places[i].lng || p.lat !== before.places[i].lat)) {
-      pendingFit = true
-      fit()
-    }
+    if (before.fitRequest !== next.fitRequest || (framing !== 'manual' && (
+      before.places.length !== next.places.length ||
+      next.places.some((p, i) => p.lng !== before.places[i].lng || p.lat !== before.places[i].lat)
+    ))) fit()
   }
 }
 

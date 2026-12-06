@@ -3,7 +3,7 @@ import { Scroll, Text, View, batch, cleanup, colorScheme, computed, effect, plat
 import type { Look } from './appearance'
 import { pinIcon, placesOf, validCoordinate, type BasemapStatus, type Camera, type Line, type MapMarkerData, type MapRouteSource, type MapTileSource, type Position, type ViewerState } from './map/model'
 import { drivingRequest, loadDrivingRoute, selectBasemap } from './map/providers'
-import { MapViewport } from './map/viewport'
+import { MapViewport, type ViewportSource } from './map/viewport'
 
 export type { MapMarkerData, MapRouteSource, MapTileSource } from './map/model'
 
@@ -194,8 +194,14 @@ export function Map(props: MapProps) {
 
   function Surface(surface: { full: boolean }) {
     const list = signal(false)
-    const source = () => network() === 'allowed' ? props.tiles?.urlTemplate : null
-    const reported = signal<{ source: string | null | undefined; status: BasemapStatus }>()
+    const source = computed<ViewportSource>(previous => {
+      const offline = network() !== 'allowed'
+      const tiles = offline ? undefined : props.tiles
+      if (previous && previous.offline === offline && previous.tiles?.urlTemplate === tiles?.urlTemplate &&
+        previous.tiles?.attribution === tiles?.attribution && Object.is(previous.tiles?.maxZoom, tiles?.maxZoom)) return previous
+      return { offline, tiles: tiles && { urlTemplate: tiles.urlTemplate, attribution: tiles.attribution, maxZoom: tiles.maxZoom } }
+    })
+    const reported = signal<{ source: ViewportSource; status: BasemapStatus }>()
     const basemapNote = computed(() => {
       switch (network()) {
         case 'offline': return 'Offline mode · no external downloads'
@@ -211,19 +217,17 @@ export function Map(props: MapProps) {
             'Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCAN, Esri Japan, METI, Esri China (Hong Kong), NOSTRA'
           return `Raster fallback · Powered by Esri · Sources: ${sources}, © OpenStreetMap contributors, and the GIS User Community`
         }
-        case 'custom': return `Custom basemap · ${props.tiles?.attribution}`
+        case 'custom': return `Custom basemap · ${source().tiles?.attribution}`
         case 'unavailable': return 'Basemap unavailable · could not load map data from the provider'
         case 'loading': case 'offline': case undefined: return 'Loading basemap…'
       }
     })
-    function choose(ordinal: number) {
-      if (surface.full !== expanded()) return
-      const place = visible().find(p => p.ordinal === ordinal)
-      if (!place) return
+    function choose(label: string) {
+      if (surface.full !== expanded() || !visible().some(p => p.label === label)) return
       batch(() => {
-        if (!('selected' in props)) localSelection.set(place.label)
+        if (!('selected' in props)) localSelection.set(label)
         expanded.set(false)
-        props.onSelectedChange?.(place.label)
+        props.onSelectedChange?.(label)
       })
     }
     function PlaceList(fallback: { reason: string }) {
@@ -236,7 +240,7 @@ export function Map(props: MapProps) {
           <View role="list" class="gap-1">
             <Each of={visible()} key={p => p.ordinal}>{p => (
               <Button class={`${focus} min-h-10 flex-row items-center gap-2 rounded-md border px-2 py-1.5 ${p().label === selectedLabel() ? 'border-ring bg-accent' : 'border-border bg-card'}`}
-                accessibilityLabel={p().label} accessibilityDescription={describe(p())} selected={p().label === selectedLabel()} onPress={() => choose(p().ordinal)}>
+                accessibilityLabel={p().label} accessibilityDescription={describe(p())} selected={p().label === selectedLabel()} onPress={() => choose(p().label)}>
                 <View class="h-7 w-7 items-center justify-center rounded-full bg-muted"><Text class={labelClass}>{p().icon ?? String(p().ordinal)}</Text></View>
                 <View class="min-w-0 flex-1">
                   <Text class="text-sm font-semibold text-card-foreground">{p().label}</Text>
@@ -261,9 +265,10 @@ export function Map(props: MapProps) {
           <View class="flex-1" />
           <MapTool text={surface.full ? 'Collapse' : 'Expand'} label={surface.full ? 'Collapse map' : 'Expand map'} expanded={surface.full} press={() => expanded.set(!surface.full)} />
         </View>
-        <MapViewport state={state()} tiles={props.tiles} offline={network() !== 'allowed'} initialCamera={camera()}
+        <MapViewport state={state()} source={source()} initialCamera={camera()}
           onCamera={value => { if (surface.full === expanded()) camera.set(value) }} onSelect={choose}
-          onStatus={status => reported.set({ source: source(), status })} onCollapse={() => { if (surface.full) expanded.set(false) }}
+          onStatus={(owner, status) => { if (owner === source()) reported.set({ source: owner, status }) }}
+          onCollapse={() => { if (surface.full) expanded.set(false) }}
           fallback={reason => <PlaceList reason={reason} />} />
         <Scroll class="min-h-6 grow-0 shrink-0" style={{ flexBasis: 'auto', maxHeight: '40%' }} contentClass="gap-0.5 px-2 py-1" accessibilityLabel="Map details">
           <If when={!visible().length}><Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground">No places to show</Text></If>

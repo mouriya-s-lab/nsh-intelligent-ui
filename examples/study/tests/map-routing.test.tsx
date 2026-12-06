@@ -82,3 +82,27 @@ for (const [failure, response] of failures) {
     expectOnlyGets(app, dispatchEarly, dispatchLate)
   })
 }
+
+const unavailable = `${direct} · driving route unavailable`
+const elevationBends = [
+  ['accepts mixed 2D and 3D positions above and below sea level', '[-122.42,37.78,-430.5]', osrmDriving],
+  ['rejects a height supplied as a numeric string', '[-122.42,37.78,"120"]', unavailable],
+  ['rejects a null height', '[-122.42,37.78,null]', unavailable],
+  ['rejects a height that overflows a finite number', '[-122.42,37.78,1e309]', unavailable],
+  ['rejects a nonnumeric longitude despite a valid height', '["-122.42",37.78,120]', unavailable],
+  ['rejects longitude below -180 despite a valid height', '[-180.01,37.78,120]', unavailable],
+  ['rejects latitude above 90 despite a valid height', '[-122.42,90.01,120]', unavailable],
+  ['rejects a fourth ordinate', '[-122.42,37.78,120,0]', unavailable],
+] as const
+
+for (const [scenario, bend, readout] of elevationBends) {
+  test(`Driving route elevation: ${scenario}`, async () => {
+    const body = `{"code":"Ok","routes":[{"geometry":{"type":"LineString","coordinates":[
+      [-122.43,37.77], ${bend}, [-122.4,37.79,2850.25]
+    ]}}]}`
+    const app = await openDispatch({ [osrmEarly]: { headers: { 'content-type': 'application/json' }, body } })
+    await filterPlaces(app, 'Early shift')
+    await app.press('Allow browser downloads')
+    await app.waitFor(`text:${readout}`)
+  })
+}

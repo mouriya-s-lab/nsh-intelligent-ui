@@ -1,20 +1,20 @@
-import { Text, View, WebView, cleanup, computed, effect, resource, signal, type JSX, type WebViewRef } from 'nsh'
+import { Text, View, WebView, cleanup, effect, resource, signal, type JSX, type WebViewRef } from 'nsh'
 import { parsePageMessage, type BasemapStatus, type Camera, type HostMessage, type MapTileSource, type ViewerState } from './model'
 import { createMapResources } from './providers'
 
+export type ViewportSource = { tiles?: MapTileSource; offline: boolean }
+
 type ViewportProps = {
   state: ViewerState
-  tiles?: MapTileSource
-  offline: boolean
+  source: ViewportSource
   initialCamera?: Camera
   onCamera: (value: Camera) => void
-  onStatus: (value: BasemapStatus) => void
-  onSelect: (ordinal: number) => void
+  onStatus: (source: ViewportSource, status: BasemapStatus) => void
+  onSelect: (label: string) => void
   onCollapse: () => void
   fallback: (reason: string) => JSX.Element
 }
 
-type Source = { tiles?: MapTileSource; offline: boolean }
 type LocalPage = { kind: 'page'; html: string } | { kind: 'unavailable'; reason: string }
 type Display = { kind: 'starting' } | { kind: 'ready' } | { kind: 'unavailable'; reason: string }
 type Bridge =
@@ -42,28 +42,18 @@ function webViewError(code?: string) {
 
 export function MapViewport(props: ViewportProps) {
   const document = resource(async ({ signal }): Promise<LocalPage | undefined> => {
-    function unavailable(reason: string): LocalPage {
-      if (!signal.aborted) props.onStatus('unavailable')
-      return { kind: 'unavailable', reason }
-    }
     try {
-      if (!await WebView.available()) return unavailable('This map needs a supported web view and the app’s webview capability.')
+      if (!await WebView.available()) {
+        return { kind: 'unavailable', reason: 'This map needs a supported web view and the app’s webview capability.' }
+      }
       if (signal.aborted) return
       return { kind: 'page', html: (await import('./page.generated')).default }
     } catch {
-      return unavailable('The local map viewer could not be opened on this host.')
+      return { kind: 'unavailable', reason: 'The local map viewer could not be opened on this host.' }
     }
   })
 
-  const source = computed<Source>(previous => {
-    const offline = props.offline
-    const tiles = offline ? undefined : props.tiles
-    if (previous && previous.offline === offline && previous.tiles?.urlTemplate === tiles?.urlTemplate &&
-      previous.tiles?.attribution === tiles?.attribution && Object.is(previous.tiles?.maxZoom, tiles?.maxZoom)) return previous
-    return { offline, tiles: tiles && { urlTemplate: tiles.urlTemplate, attribution: tiles.attribution, maxZoom: tiles.maxZoom } }
-  })
-
-  function Surface(input: { html: string; source: Source }) {
+  function Surface(input: { html: string; source: ViewportSource }) {
     const configuration = input.source
     const load = createMapResources(configuration.tiles, configuration.offline)
     const requests = new Map<number, AbortController>()
@@ -72,7 +62,7 @@ export function MapViewport(props: ViewportProps) {
     let deadline: number | undefined
 
     function current() {
-      return bridge.kind !== 'closed' && source() === configuration
+      return bridge.kind !== 'closed' && props.source === configuration
     }
 
     function close() {
@@ -86,7 +76,7 @@ export function MapViewport(props: ViewportProps) {
       if (!current()) return
       close()
       display.set({ kind: 'unavailable', reason })
-      props.onStatus('unavailable')
+      props.onStatus(configuration, 'unavailable')
     }
 
     function watchStartup() {
@@ -134,14 +124,12 @@ export function MapViewport(props: ViewportProps) {
       }
       if (bridge.kind !== 'paired' || message.session !== bridge.session) return
       switch (message.kind) {
-        case 'select':
-          if (props.state.places.some(place => place.ordinal === message.ordinal)) props.onSelect(message.ordinal)
-          return
+        case 'select': return props.onSelect(message.label)
         case 'camera': return props.onCamera(message.camera)
         case 'status':
           clearTimeout(deadline)
           if (display().kind !== 'ready') display.set({ kind: 'ready' })
-          return props.onStatus(message.status)
+          return props.onStatus(configuration, message.status)
         case 'fatal': return fail(message.reason.trim() || 'The map renderer stopped.')
         case 'collapse':
           if (props.state.expanded) props.onCollapse()
@@ -179,7 +167,7 @@ export function MapViewport(props: ViewportProps) {
     <If when={document()} else={<Starting />}>{result => {
       const value = result()
       if (value.kind === 'unavailable') return props.fallback(value.reason)
-      return <Each of={[source()]}>{item => <Surface html={value.html} source={item()} />}</Each>
+      return <Each of={[props.source]}>{item => <Surface html={value.html} source={item()} />}</Each>
     }}</If>
   </View>
 }

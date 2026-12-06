@@ -10,7 +10,7 @@ export type Place = MapMarkerData & { ordinal: number }
 export type MapTileSource = { urlTemplate: string; attribution: string; maxZoom?: number }
 export type MapRouteSource = { baseUrl: string; attribution: string }
 export type Position = [lng: number, lat: number]
-export type Camera = { center: Position; zoom: number }
+export type Camera = { center: Position; zoom: number; framing: 'fit' | 'manual' }
 export type Basemap = { kind: 'vector' } | { kind: 'custom'; maxZoom: number } | { kind: 'none' }
 const basemapStatuses = ['loading', 'vector', 'raster', 'custom', 'unavailable', 'offline'] as const
 export type BasemapStatus = typeof basemapStatuses[number]
@@ -34,7 +34,7 @@ export type HostMessage =
 
 export type PageMessage =
   | { kind: 'hello' }
-  | { kind: 'select'; session: string; ordinal: number }
+  | { kind: 'select'; session: string; label: string }
   | { kind: 'camera'; session: string; camera: Camera }
   | { kind: 'status'; session: string; status: BasemapStatus }
   | { kind: 'fatal'; session: string; reason: string }
@@ -70,9 +70,9 @@ function position(value: unknown): value is Position {
 
 function cameraOf(value: unknown): Camera | undefined {
   if (!value || typeof value !== 'object' || !('center' in value) || !position(value.center)) return
-  if ('zoom' in value && typeof value.zoom === 'number' && Number.isFinite(value.zoom)) {
-    return { center: value.center, zoom: value.zoom }
-  }
+  if (!('zoom' in value) || typeof value.zoom !== 'number' || !Number.isFinite(value.zoom)) return
+  if (!('framing' in value) || (value.framing !== 'fit' && value.framing !== 'manual')) return
+  return { center: value.center, zoom: value.zoom, framing: value.framing }
 }
 
 const tileResource = /^nsh-map:\/\/(?:vector|esri-light|esri-dark|custom)\/\d{1,2}\/\d{1,10}\/\d{1,10}$/u
@@ -92,7 +92,7 @@ export function parsePageMessage(raw: string): PageMessage | undefined {
   const { session } = value
   switch (kind) {
     case 'select':
-      if ('ordinal' in value && positiveInteger(value.ordinal)) return { kind, session, ordinal: value.ordinal }
+      if ('label' in value && typeof value.label === 'string') return { kind, session, label: value.label }
       return
     case 'camera': {
       const camera = 'camera' in value ? cameraOf(value.camera) : undefined

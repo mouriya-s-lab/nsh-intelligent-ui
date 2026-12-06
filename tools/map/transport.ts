@@ -6,7 +6,7 @@ declare global {
 }
 
 export interface PageApi {
-  select(ordinal: number): void;
+  select(label: string): void;
   camera(camera: Camera): void;
   status(status: BasemapStatus): void;
   fatal(reason: string): void;
@@ -30,7 +30,8 @@ function position(value: unknown): value is Position {
 }
 
 function camera(value: unknown): value is Camera {
-  return record(value) && position(value.center) && typeof value.zoom === "number" && Number.isFinite(value.zoom);
+  return record(value) && position(value.center) && typeof value.zoom === "number" && Number.isFinite(value.zoom) &&
+    (value.framing === "fit" || value.framing === "manual");
 }
 
 function place(value: unknown): value is Place {
@@ -192,7 +193,7 @@ export function startPage(start: Start): void {
       window.addEventListener("pagehide", event => { if (!event.persisted) close(); }, { signal: lifetime.signal });
       window.addEventListener("message", receive, { signal: lifetime.signal });
       update = start(initial.state, initial.camera, {
-        select: ordinal => post({ kind: "select", session, ordinal }),
+        select: label => post({ kind: "select", session, label }),
         camera: camera => post({ kind: "camera", session, camera }),
         status: status => post({ kind: "status", session, status }),
         collapse: () => post({ kind: "collapse", session }),
