@@ -1,11 +1,11 @@
-import { computed, signal, Text, View } from 'nsh'
+import { computed, effect, signal, Text, View } from 'nsh'
 import { Button as NativeButton, Progress } from 'nsh/base'
 import { Button, IconButton } from '../actions'
 import { color, type Look } from '../appearance'
 import { Glyph } from '../icons'
 import { findCard } from './cards'
 import { GameCard } from './cards-view'
-import { simulateDeck, type MatchupResult, type SimEvent } from './sim'
+import { ARCHETYPES, simulateMatchup, type MatchupResult, type SimEvent } from './sim'
 
 export type DeckSimProps = Look & {
   cards: string[]
@@ -194,31 +194,52 @@ function MatchupDetail(props: { result: MatchupResult }) {
 export function DeckSim(props: DeckSimProps) {
   const salt = signal(0)
   const picked = signal<string | null>(null)
-  const run = computed<DeckRun>((last) => {
+  const request = computed<{ cards: string[]; key: string; salt: number }>(last => {
     const cards = props.cards
     const key = cards.join('|')
     const seed = salt()
-    if (last && last.key === key && last.salt === seed) return last
-    return {
-      key, salt: seed,
-      results: cards.length ? simulateDeck(cards, undefined, seed) : [],
-      previous: last?.key === key ? last.previous : last?.results,
+    return last && last.key === key && last.salt === seed ? last : { cards: cards.slice(), key, salt: seed }
+  })
+  const completed = signal<DeckRun>()
+  effect(() => {
+    const { cards, key, salt: seed } = request()
+    if (!cards.length) {
+      completed.set(undefined)
+      return
     }
+    const results: MatchupResult[] = []
+    let handle = setTimeout(step, 0)
+    function step() {
+      const opponent = ARCHETYPES[results.length]
+      results.push(simulateMatchup(cards, opponent, key, seed))
+      if (results.length < ARCHETYPES.length) handle = setTimeout(step, 0)
+      else completed.update(last => ({ key, salt: seed, results, previous: last?.key === key ? last.previous : last?.results }))
+    }
+    return () => clearTimeout(handle)
+  })
+  const run = computed(() => {
+    const last = completed()
+    const current = request()
+    return last?.key === current.key && last.salt === current.salt ? last : undefined
   })
   const selected = computed(() => {
-    const rows = run().results
+    const rows = run()?.results
+    if (!rows) return
     const preference = (picked() ?? props.opponent)?.toLowerCase()
     return rows.find(row => row.archetype.toLowerCase() === preference)
       ?? rows.reduce<MatchupResult | undefined>((weakest, row) => !weakest || row.winRate < weakest.winRate ? row : weakest, undefined)
   })
-  const overall = computed(() => average(run().results))
+  const overall = computed(() => {
+    const value = run()
+    return value ? average(value.results) : 0
+  })
   const change = computed(() => {
-    const before = run().previous
+    const before = run()?.previous
     return before?.length ? overall() - average(before) : 0
   })
   return (
     <View class={`min-w-0 gap-4 ${props.class ?? ''}`} style={props.style}>
-      <If when={selected()} else={<Text class="text-sm text-muted-foreground">Add cards to simulate.</Text>}>
+      <If when={selected()} else={<Text accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">{request().cards.length ? 'Simulating matchups…' : 'Add cards to simulate.'}</Text>}>
         {(active) => (
           <View class="min-w-0 gap-4">
             <View class="min-w-0 flex-row flex-wrap items-center justify-between gap-3">
@@ -234,9 +255,9 @@ export function DeckSim(props: DeckSimProps) {
               <Button label="Run again" icon="refresh-cw" variant="outline" size="sm" action={() => salt.update(n => n + 1)} />
             </View>
             <View class="min-w-0 gap-1" role="list" accessibilityLabel="Opponent matchups">
-              <Each of={run().results} key={row => row.archetype}>
+              <Each of={run()?.results ?? []} key={row => row.archetype}>
                 {(row) => <MatchupRow result={row()} selected={row().archetype === active().archetype} pick={picked.set}
-                  before={run().previous?.find(before => before.archetype === row().archetype)?.winRate} />}
+                  before={run()?.previous?.find(before => before.archetype === row().archetype)?.winRate} />}
               </Each>
             </View>
             <MatchupDetail result={active()} />
