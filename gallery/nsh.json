@@ -1,0 +1,72 @@
+{
+  "name": "Intelligent UI",
+  "id": "dev.nsh.intelligentui.gallery",
+  "version": "1.0.0",
+  "dependencies": {
+    "nsh-intelligent-ui": {
+      "path": ".."
+    }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "openUrl": {
+      "schemes": [
+        "https"
+      ]
+    },
+    "webview": {
+      "hosts": [
+        "www.youtube-nocookie.com"
+      ]
+    },
+    "network": {
+      "http": [
+        {
+          "host": "tiles.openfreemap.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "server.arcgisonline.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "router.project-osrm.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "commons.wikimedia.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "upload.wikimedia.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        }
+      ]
+    }
+  }
+}

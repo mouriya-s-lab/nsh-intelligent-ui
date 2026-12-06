@@ -3,4 +3,4 @@
 
 [tasks."check:pr"]
 dir = "examples/study"
-run = ["nsh check", "nsh test"]
+run = ["nsh check", "nsh test", "cd ../../gallery && nsh check"]
