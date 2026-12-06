@@ -1,0 +1,16 @@
+{
+  "name": "Itinerary",
+  "id": "dev.nsh.examples.intelligentui.itinerary",
+  "version": "1.0.0",
+  "dependencies": { "nsh-intelligent-ui": { "path": "../.." } },
+  "capabilities": {
+    "webview": { "hosts": [] },
+    "network": {
+      "http": [
+        { "host": "tiles.openfreemap.org", "schemes": ["https"], "methods": ["GET"] },
+        { "host": "server.arcgisonline.com", "schemes": ["https"], "methods": ["GET"] },
+        { "host": "router.project-osrm.org", "schemes": ["https"], "methods": ["GET"] }
+      ]
+    }
+  }
+}
