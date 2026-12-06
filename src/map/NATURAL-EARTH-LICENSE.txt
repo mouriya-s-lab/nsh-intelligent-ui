@@ -1,0 +1,6 @@
+Made with Natural Earth. Free vector and raster map data at naturalearthdata.com.
+
+The simplified outlines in land.ts derive from Natural Earth's 1:110m physical Land dataset. Tom Patterson, Nathaniel Vaughn Kelso and the Natural Earth contributors release this vector data into the public domain for any use, including modification and commercial use.
+
+Dataset: https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/
+Terms: https://www.naturalearthdata.com/about/terms-of-use/

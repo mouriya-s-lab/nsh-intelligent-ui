@@ -1,0 +1,6 @@
+[tools]
+"github:longbridge/nsh" = "latest"
+
+[tasks."check:pr"]
+dir = "examples/study"
+run = ["nsh check", "nsh test"]
