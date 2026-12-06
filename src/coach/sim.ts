@@ -121,6 +121,7 @@ export function simulateMatch(deckNames: string[], archetype: Archetype, seed: n
   let pending = archetype.pushes[push];
   const costOf = (names: string[]) => names.reduce((s, n) => s + (findCard(n)?.elixir ?? 0), 0);
 
+  let pendingCost = costOf(pending);
   const play = (card: GameCardInfo) => {
     elixir -= card.elixir;
     hand.splice(hand.indexOf(card), 1);
@@ -133,11 +134,13 @@ export function simulateMatch(deckNames: string[], archetype: Archetype, seed: n
     elixir = Math.min(10, elixir + rate);
     opp = Math.min(10, opp + rate);
 
-    if (opp >= Math.min(costOf(pending), 9.5) && t - lastPush >= 6) {
-      opp -= costOf(pending);
+    if (opp >= Math.min(pendingCost, 9.5) && t - lastPush >= 6) {
+      const cost = pendingCost;
+      opp -= cost;
       lastPush = t;
       const cards = pending;
       pending = archetype.pushes[++push % archetype.pushes.length];
+      pendingCost = costOf(pending);
       const pushCards = cards.map(findCard).filter((c): c is GameCardInfo => !!c);
       const threats = [...new Set(pushCards.flatMap(threatsOf))];
       const airborne = new Set(threats.filter((th) => pushCards.filter((c) => threatsOf(c).includes(th)).every((c) => c.flies)));
@@ -162,7 +165,7 @@ export function simulateMatch(deckNames: string[], archetype: Archetype, seed: n
       const quality = threats.length ? covered / threats.length : 1;
       const success = r() < 0.2 + 0.75 * quality;
       const big = threats.includes("building-targeter") || threats.includes("siege");
-      const damage = success ? 0 : Math.round(costOf(cards) * (2.4 + r() * 1.6) + (big ? 4 : 0));
+      const damage = success ? 0 : Math.round(cost * (2.4 + r() * 1.6) + (big ? 4 : 0));
       theirs += damage;
       const missing = threats.filter((th) => !played.some((c) => q(c, th) >= 0.6));
       events.push({
@@ -263,50 +266,50 @@ export function outcome(run: SimRun, archetype: Archetype): "win" | "loss" | "dr
   return edge > 4 ? "win" : edge < -4 ? "loss" : "draw";
 }
 
-export function simulateDeck(deckNames: string[], runs = RUNS, salt = 0, only?: string): MatchupResult[] {
-  const key = deckNames.join("|");
-  return ARCHETYPES.filter((a) => !only || a.name === only).map((archetype) => {
-    let wins = 0;
-    let losses = 0;
-    let draws = 0;
-    const pushStats = new Map<string, { cards: string[]; seen: number; failed: number; reasons: Map<string, number> }>();
-    const defenders = new Map<string, number>();
-    let sample: SimRun | null = null;
-    let sampleResult: "win" | "loss" | "draw" = "draw";
-    for (let i = 0; i < runs; i++) {
-      const run = simulateMatch(deckNames, archetype, hash(`${key}#${archetype.name}#${salt}#${i}`));
-      const result = outcome(run, archetype);
-      if (!sample) {
-        sample = run;
-        sampleResult = result;
-      }
-      if (result === "win") wins++;
-      else if (result === "loss") losses++;
-      else draws++;
-      for (const e of run.events) {
-        if (e.kind !== "defend") continue;
-        const id = e.cards.join(" + ");
-        const st = pushStats.get(id) ?? { cards: e.cards, seen: 0, failed: 0, reasons: new Map<string, number>() };
-        st.seen++;
-        if (!e.success) {
-          st.failed++;
-          st.reasons.set(e.note, (st.reasons.get(e.note) ?? 0) + 1);
-        } else for (const c of e.played) defenders.set(c, (defenders.get(c) ?? 0) + 1);
+export function simulateMatchup(deckNames: string[], archetype: Archetype, key: string, salt: number): MatchupResult {
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  const pushStats = new Map<string, { cards: string[]; seen: number; failed: number; reasons: Map<string, number> }>();
+  const defenders = new Map<string, number>();
+  let sample: SimRun | null = null;
+  let sampleResult: "win" | "loss" | "draw" = "draw";
+  for (let i = 0; i < RUNS; i++) {
+    const run = simulateMatch(deckNames, archetype, hash(`${key}#${archetype.name}#${salt}#${i}`));
+    const result = outcome(run, archetype);
+    if (!sample) {
+      sample = run;
+      sampleResult = result;
+    }
+    if (result === "win") wins++;
+    else if (result === "loss") losses++;
+    else draws++;
+    for (const e of run.events) {
+      if (e.kind !== "defend") continue;
+      const id = e.cards.join(" + ");
+      let st = pushStats.get(id);
+      if (!st) {
+        st = { cards: e.cards, seen: 0, failed: 0, reasons: new Map<string, number>() };
         pushStats.set(id, st);
       }
+      st.seen++;
+      if (!e.success) {
+        st.failed++;
+        st.reasons.set(e.note, (st.reasons.get(e.note) ?? 0) + 1);
+      } else for (const c of e.played) defenders.set(c, (defenders.get(c) ?? 0) + 1);
     }
-    const worst = [...pushStats.values()].sort((x, y) => y.failed / y.seen - x.failed / x.seen)[0];
-    const reason = worst ? ([...worst.reasons.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "") : "";
-    return {
-      archetype: archetype.name,
-      winRate: Math.round(((wins + draws / 2) / runs) * 100),
-      wins,
-      losses,
-      draws,
-      worstPush: worst && worst.failed ? { cards: worst.cards, failRate: Math.round((worst.failed / worst.seen) * 100), reason } : null,
-      bestDefender: [...defenders.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
-      sample: sample!,
-      sampleResult,
-    };
-  });
+  }
+  const worst = [...pushStats.values()].sort((x, y) => y.failed / y.seen - x.failed / x.seen)[0];
+  const reason = worst ? ([...worst.reasons.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "") : "";
+  return {
+    archetype: archetype.name,
+    winRate: Math.round(((wins + draws / 2) / RUNS) * 100),
+    wins,
+    losses,
+    draws,
+    worstPush: worst && worst.failed ? { cards: worst.cards, failRate: Math.round((worst.failed / worst.seen) * 100), reason } : null,
+    bestDefender: [...defenders.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
+    sample: sample!,
+    sampleResult,
+  };
 }
