@@ -1,4 +1,4 @@
 {
   "extends": "./.nsh/tsconfig.json",
-  "include": ["*.tsx"]
+  "include": ["**/*.ts", "**/*.tsx"]
 }

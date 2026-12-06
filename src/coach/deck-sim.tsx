@@ -1,4 +1,4 @@
-import { computed, reduceMotion, signal, Text, View } from 'nsh'
+import { computed, signal, Text, View } from 'nsh'
 import { Button as NativeButton, Progress } from 'nsh/base'
 import { Button, IconButton } from '../actions'
 import { color, type Look } from '../appearance'
@@ -82,7 +82,6 @@ function MatchupRow(props: { result: MatchupResult; before?: number; selected: b
           <Progress value={props.result.winRate} trackClass="h-2 overflow-hidden rounded-full bg-muted-foreground/20"
             indicatorClass="h-2 rounded-full" indicatorStyle={{
               backgroundColor: color(props.result.winRate >= 55 ? 'success' : props.result.winRate < 40 ? 'danger' : 'warning'),
-              transitionProperty: 'width', transitionDuration: reduceMotion() ? 0 : 450,
             }} />
           <If when={props.before !== undefined}>
             <View class="absolute w-[2px] rounded-full bg-foreground/60" style={{ top: -2, bottom: -2, left: `${props.before ?? 0}%`, marginLeft: -1 }} />

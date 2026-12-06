@@ -1,3 +1,5 @@
+import type * as Library from "./index";
+
 export const componentGroups = {
   Layout: ["Col", "Row", "Box", "Grid", "Card", "Carousel", "Popover", "Divider", "Spacer"],
   Typography: ["Title", "Text", "Caption", "Label", "Badge", "Link", "List", "ListItem", "Markdown", "Quote", "Code", "Math"],
@@ -8,7 +10,7 @@ export const componentGroups = {
   Drawing: ["Svg", "G", "Circle", "Ellipse", "Rect", "Line", "Path", "Polyline", "Polygon", "SvgText"],
   Chess: ["ChessBoard", "MoveList", "PositionSummary", "EvalBar", "ChessPiece"],
   Decks: ["GameCard", "ElixirMeter", "DeckSummary", "DeckSim", "Arena"],
-} as const;
+} as const satisfies Record<string, readonly (keyof typeof Library)[]>;
 
 export type ComponentGroup = keyof typeof componentGroups;
 export type ComponentName = (typeof componentGroups)[ComponentGroup][number];
