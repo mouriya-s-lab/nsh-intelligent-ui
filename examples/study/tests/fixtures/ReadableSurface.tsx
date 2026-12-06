@@ -1,7 +1,5 @@
-import { mount, setTheme, signal, View } from "nsh";
-import { Box, Caption, Checkbox, Col, List, Text, Title } from "nsh-intelligent-ui";
-
-setTheme({ cssVars: { light: { background: "#fff8ed", foreground: "#111111", "muted-foreground": "#595959" } } });
+import { host, mount, setTheme, signal, View } from "nsh";
+import { Box, Caption, Card, Checkbox, Col, List, RadioGroup, Text, Title } from "nsh-intelligent-ui";
 
 function ReadableSurface() {
   const highlight = signal(false);
@@ -60,4 +58,60 @@ function ReadableSurface() {
   );
 }
 
-mount(ReadableSurface);
+const finishes = [
+  { label: "Light mist", value: "rgba(255, 255, 255, 1%)" },
+  { label: "Frosted", value: "rgb(255 255 255 / 80%)" },
+  { label: "Solid white", value: "rgba(255, 255, 255, 1.0)" },
+  { label: "Clear", value: "transparent" },
+];
+
+function ListeningDesk() {
+  const finish = signal(finishes[0].value);
+  const tracing = signal(false);
+  return (
+    <View class="flex-1 gap-2 bg-background p-4">
+      <Box background="#111">
+        <Box background="canvas" style={{ backgroundColor: finish() }}>
+          <Title text="Listen" />
+          <Box background="#0005"><Caption text="Replay the phrase" /></Box>
+          <Text text="Pitch mark" color="#be652b" />
+        </Box>
+      </Box>
+      <RadioGroup label="Player finish" options={finishes} value={finish()} onChange={finish.set} />
+      <Checkbox label="Use tracing paper" checked={tracing()} onChange={tracing.set} />
+      <Box background={tracing() ? "#fff6" : "#fff1"}><Title text="Practice notebook" /></Box>
+      <Box background="#111">
+        <Card variant="soft">
+          <Box background="#ffffff66">
+            <Title text="Transcript" />
+            <Box background="#fff6"><Caption text="Selected phrase" /></Box>
+          </Box>
+        </Card>
+        <Card variant="outline" style={tracing() ? { backgroundColor: "#fff2" } : undefined}>
+          <Box background="#ffffff66"><Title text="Translation" /></Box>
+        </Card>
+      </Box>
+      <Box background="#777">
+        <Box style={{ backgroundColor: "midnightblue" }}>
+          <Box background="#fff6"><Title text="Audio introduction" /></Box>
+        </Box>
+        <Box style={{ backgroundImage: "radial-gradient(#233443, #101820)" }}>
+          <Box background="#fff6">
+            <Title text="Cover notes" />
+            <Box background="#777">
+              <Box background="#fff6"><Title text="Printed liner notes" /></Box>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    </View>
+  );
+}
+
+if (host.params.page === "listening") {
+  setTheme({ cssVars: { light: { background: "#888888", card: "#111111" } } });
+  mount(ListeningDesk);
+} else {
+  setTheme({ cssVars: { light: { background: "#fff8ed", foreground: "#111111", "muted-foreground": "#595959" } } });
+  mount(ReadableSurface);
+}

@@ -24,7 +24,16 @@ const pageInk = { primary: "text-foreground", secondary: "text-muted-foreground"
 const cardInk = { ...pageInk, primary: "" };
 const lightInk = { boxClass: "text-white", primary: "", secondary: "text-[#ffffffb8]", surface: "bg-[#ffffff0a]" };
 const darkInk = { boxClass: "text-[#0d0d0d]", primary: "", secondary: "text-[#0d0d0db8]", surface: "bg-[#0d0d0d0a]" };
-const Layout = context({ inCard: false, inFlow: (): boolean => false, ink: () => pageInk });
+type RGB = readonly [red: number, green: number, blue: number];
+type Backdrop = () => RGB | undefined;
+type Paint = RGB | "clear" | "unknown";
+
+const Layout = context({
+  inCard: false,
+  inFlow: (): boolean => false,
+  ink: () => pageInk,
+  backdrop: (): RGB | undefined => backdropOf(paintedColor(color("canvas"))),
+});
 
 export function useTextInk() {
   return Layout().ink;
@@ -62,19 +71,62 @@ function contrastInk(r: number, g: number, b: number) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) > 0.36 ? darkInk : lightInk;
 }
 
-function backgroundInk(background: ViewStyle["backgroundColor"]) {
-  if (typeof background !== "string") return undefined;
+function backdropOf(paint: Paint, parent?: Backdrop): RGB | undefined {
+  if (paint === "clear") return parent?.();
+  return paint === "unknown" ? undefined : paint;
+}
+
+function sourceOver(r: number, g: number, b: number, alpha: number, parent?: Backdrop): Paint {
+  if (alpha <= 0) return "clear";
+  if (alpha >= 1) return [r, g, b];
+  const base = parent?.();
+  if (!base) return "unknown";
+  return [
+    base[0] + (r - base[0]) * alpha,
+    base[1] + (g - base[1]) * alpha,
+    base[2] + (b - base[2]) * alpha,
+  ];
+}
+
+const rgbNumber = String.raw`([+-]?(?:\d*\.\d+|\d+))`;
+const commaRGB = new RegExp(`^rgba?\\(\\s*${rgbNumber}\\s*,\\s*${rgbNumber}\\s*,\\s*${rgbNumber}(?:\\s*,\\s*${rgbNumber}(%?))?\\s*\\)$`, "i");
+const spaceRGB = new RegExp(`^rgba?\\(\\s*${rgbNumber}\\s+${rgbNumber}\\s+${rgbNumber}(?:\\s*/\\s*${rgbNumber}(%?))?\\s*\\)$`, "i");
+
+function rgbChannel(value: string) {
+  return Math.max(0, Math.min(255, Number(value)));
+}
+
+function paintedColor(background: ViewStyle["backgroundColor"], parent?: Backdrop): Paint {
+  if (background == null) return "clear";
+  if (typeof background !== "string") return "unknown";
   const text = background.trim();
-  const hex = /^#(?:([\da-f]{3})f?|([\da-f]{6})(?:ff)?)$/i.exec(text);
+  if (!text || /^transparent$/i.test(text)) return "clear";
+  const hex = /^#([\da-f]{3,4}|[\da-f]{6}(?:[\da-f]{2})?)$/i.exec(text);
   if (hex) {
-    const rgb = parseInt(hex[1] ?? hex[2], 16);
-    return hex[1] !== undefined
-      ? contrastInk((rgb >> 8) * 17, ((rgb >> 4) & 15) * 17, (rgb & 15) * 17)
-      : contrastInk(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+    const digits = hex[1];
+    const value = parseInt(digits, 16);
+    if (digits.length <= 4) {
+      const rgb = digits.length === 4 ? value >> 4 : value;
+      return sourceOver((rgb >> 8) * 17, ((rgb >> 4) & 15) * 17, (rgb & 15) * 17, digits.length === 4 ? (value & 15) / 15 : 1, parent);
+    }
+    const rgb = digits.length === 8 ? value >>> 8 : value;
+    return sourceOver(rgb >> 16, (rgb >> 8) & 255, rgb & 255, digits.length === 8 ? (value & 255) / 255 : 1, parent);
   }
-  const rgb = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:\s*[,/]\s*([\d.]+)%?)?\s*\)$/i.exec(text);
-  return rgb && (rgb[4] === undefined || Number(rgb[4]) > 0)
-    ? contrastInk(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])) : undefined;
+  const rgb = commaRGB.exec(text) ?? spaceRGB.exec(text);
+  if (!rgb) return "unknown";
+  const alpha = rgb[4] === undefined ? 1 : Number(rgb[4]) / (rgb[5] === "%" ? 100 : 1);
+  return sourceOver(rgbChannel(rgb[1]), rgbChannel(rgb[2]), rgbChannel(rgb[3]), alpha, parent);
+}
+
+function viewPaint(props: Look, background: ViewStyle["backgroundColor"], parent: Backdrop, fallback?: () => string | undefined): Paint {
+  const image = styleValue(props.style, "backgroundImage");
+  if (image && image.trim().toLowerCase() !== "none") return "unknown";
+  if (background == null && (props.class || "").trim()) return "unknown";
+  return paintedColor(background ?? fallback?.(), parent);
+}
+
+function layoutBackdrop(props: Look, parent: Backdrop, fallback?: () => string | undefined): Backdrop {
+  return computed(() => backdropOf(viewPaint(props, styleValue(props.style, "backgroundColor"), parent, fallback), parent));
 }
 
 const rowClass = "flex-initial flex-row content-stretch items-center gap-[8px]";
@@ -96,7 +148,7 @@ function flexStyle(props: Pick<RowProps, "gap" | "align" | "justify" | "wrap">):
 
 export function Col(props: ColProps) {
   const parent = Layout();
-  const scope = { ...parent, inFlow: () => props.gap === undefined || parent.inFlow() };
+  const scope = { ...parent, inFlow: () => props.gap === undefined || parent.inFlow(), backdrop: layoutBackdrop(props, parent.backdrop) };
   return (
     <Layout.Provider value={scope}>
       <View class={`${columnClass(parent.inFlow(), props.align)} ${props.class ?? ""}`} style={[flexStyle(props), props.style]}>
@@ -107,17 +159,28 @@ export function Col(props: ColProps) {
 }
 
 export function Row(props: RowProps) {
-  return <View class={`${rowClass} ${props.class ?? ""}`} style={[flexStyle(props), props.style]}>{props.children}</View>;
+  const parent = Layout();
+  const scope = { ...parent, backdrop: layoutBackdrop(props, parent.backdrop) };
+  return (
+    <Layout.Provider value={scope}>
+      <View class={`${rowClass} ${props.class ?? ""}`} style={[flexStyle(props), props.style]}>{props.children}</View>
+    </Layout.Provider>
+  );
 }
 
 export function Box(props: BoxProps) {
   const parent = Layout();
   const background = computed(() => styleValue(props.style, "backgroundColor") ?? color(props.background, true));
-  const ink = computed(() => backgroundInk(background()));
+  const paint = computed(() => viewPaint(props, background(), parent.backdrop));
+  const ink = computed(() => {
+    const value = paint();
+    return typeof value === "string" ? undefined : contrastInk(...value);
+  });
   const scope = {
     inCard: parent.inCard,
     inFlow: () => (props.direction !== "row" && props.gap === undefined) || parent.inFlow(),
     ink: () => ink() ?? parent.ink(),
+    backdrop: () => backdropOf(paint(), parent.backdrop),
   };
   return (
     <Layout.Provider value={scope}>
@@ -144,7 +207,7 @@ export function Box(props: BoxProps) {
   );
 }
 
-function styleValue<K extends "backgroundColor" | "gap" | "columnGap">(style: StyleProp<ViewStyle>, key: K): ViewStyle[K] {
+function styleValue<K extends "backgroundColor" | "backgroundImage" | "gap" | "columnGap">(style: StyleProp<ViewStyle>, key: K): ViewStyle[K] {
   if (!style) return undefined;
   if (!(Symbol.iterator in style)) {
     const value = style[key];
@@ -158,6 +221,8 @@ function styleValue<K extends "backgroundColor" | "gap" | "columnGap">(style: St
 }
 
 export function Grid(props: GridProps) {
+  const parent = Layout();
+  const scope = { ...parent, backdrop: layoutBackdrop(props, parent.backdrop) };
   const trackWidth = signal<number>();
   const gridStyle = (): ViewStyle => {
     const gap = space(props.gap) ?? 12;
@@ -174,24 +239,31 @@ export function Grid(props: GridProps) {
     return { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap };
   };
   return (
-    <View class={`grid flex-initial ${props.class ?? ""}`} style={[gridStyle(), props.style]}>
-      {props.children}
-      <If when={(props.minChildWidth ?? 0) > 0}>
-        <View
-          class="pointer-events-none"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={{ position: "absolute", gridColumn: "1 / -1", top: 0, left: 0, right: 0, height: 0 }}
-          onLayout={({ bounds }) => trackWidth.set(bounds.size.width)}
-        />
-      </If>
-    </View>
+    <Layout.Provider value={scope}>
+      <View class={`grid flex-initial ${props.class ?? ""}`} style={[gridStyle(), props.style]}>
+        {props.children}
+        <If when={(props.minChildWidth ?? 0) > 0}>
+          <View
+            class="pointer-events-none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{ position: "absolute", gridColumn: "1 / -1", top: 0, left: 0, right: 0, height: 0 }}
+            onLayout={({ bounds }) => trackWidth.set(bounds.size.width)}
+          />
+        </If>
+      </View>
+    </Layout.Provider>
   );
 }
 
 export function Card(props: CardProps) {
   const parent = Layout();
-  const scope = { inCard: true, inFlow: () => props.gap === undefined || parent.inFlow(), ink: () => cardInk };
+  const scope = {
+    inCard: true,
+    inFlow: () => props.gap === undefined || parent.inFlow(),
+    ink: () => cardInk,
+    backdrop: layoutBackdrop(props, parent.backdrop, () => color(props.variant === "soft" ? "surface" : "canvas")),
+  };
   return (
     <Layout.Provider value={scope}>
       <View

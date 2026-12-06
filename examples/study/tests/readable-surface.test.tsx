@@ -63,3 +63,43 @@ test("A canvas answer card resets the dark deck’s ink while a transparent foot
   expect(app.spanStyle("text:Deck footer").color).toBe("#ffffffff");
   expect(app.spanStyle("text:Shared with your class").color).toBe("#ffffffb8");
 });
+
+function openListeningDesk() {
+  return open("./fixtures/ReadableSurface.tsx", { height: 1200, host: { params: { page: "listening" } } });
+}
+
+test("Changing the player finish updates the title and shaded replay cue without recoloring a pitch mark", async () => {
+  const app = await openListeningDesk();
+  const ink = () => ({
+    title: app.spanStyle("text:Listen").color,
+    cue: app.spanStyle("text:Replay the phrase").color,
+    mark: app.spanStyle("text:Pitch mark").color,
+  });
+  const clear = { title: "#ffffffff", cue: "#ffffffb8", mark: "#be652bff" };
+  expect(ink()).toEqual(clear);
+  await app.press("label:Frosted");
+  expect(ink()).toEqual({ ...clear, title: "#0d0d0dff" });
+  await app.press("label:Solid white");
+  expect(ink()).toEqual({ ...clear, title: "#0d0d0dff", cue: "#0d0d0db8" });
+  await app.press("label:Clear");
+  expect(ink()).toEqual(clear);
+});
+
+test("The notebook and its cards use their own paper beneath highlights and tracing sheets", async () => {
+  const app = await openListeningDesk();
+  expect(app.spanStyle("text:Practice notebook").color).toBe("#ffffffff");
+  expect(app.spanStyle("text:Transcript").color).toBe("#ffffffff");
+  expect(app.spanStyle("text:Selected phrase").color).toBe("#0d0d0db8");
+  expect(app.spanStyle("text:Translation").color).toBe("#0d0d0dff");
+
+  await app.press("label:Use tracing paper");
+  expect(app.spanStyle("text:Practice notebook").color).toBe("#0d0d0dff");
+  expect(app.spanStyle("text:Translation").color).toBe("#ffffffff");
+});
+
+test("Tinted cover credits retain their ink until an opaque liner supplies fresh paper", async () => {
+  const app = await openListeningDesk();
+  expect(app.spanStyle("text:Audio introduction").color).toBe("#ffffffff");
+  expect(app.spanStyle("text:Cover notes").color).toBe("#ffffffff");
+  expect(app.spanStyle("text:Printed liner notes").color).toBe("#0d0d0dff");
+});
