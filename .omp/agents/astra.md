@@ -3,7 +3,7 @@ name: astra
 description: Implement or review an assigned slice of the NSHM component port when a self-fork is unavailable.
 model: futureppo-pool/gpt-6.2-astra
 thinking-level: xhigh
-tools: read, find, grep, glob, edit, write, bash
+tools: read, find, grep, glob, edit, write, bash, eval, todo
 memory: false
 ---
 
