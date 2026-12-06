@@ -1,4 +1,4 @@
-import { Chess, type Move, type PieceSymbol, type Square } from "./engine/chess";
+import { Chess, validateFen, type Move, type PieceSymbol, type Square } from "./engine/chess";
 
 export type { Move, PieceSymbol, Square } from "./engine/chess";
 
@@ -33,20 +33,30 @@ export function tryMove(game: Chess, move: string): Move | null {
   }
 }
 
-export function replay(moves: readonly string[], fen?: string | null): ReplayedPosition {
-  let game: Chess;
-  let issue: ReplayedPosition["issue"] = null;
-  try {
-    game = new Chess(fen ?? undefined);
-  } catch {
-    game = new Chess();
-    issue = { kind: "fen" };
+type ReplayPurpose = "analysis" | "play";
+
+function startingGame(fen: string | null | undefined, purpose: ReplayPurpose) {
+  if (purpose === "play" && fen != null) {
+    if (!/\s\d+\s+\d+$/.test(fen) || !validateFen(fen).ok) return null;
+    return new Chess(fen, { skipValidation: true });
   }
+  try {
+    return new Chess(fen ?? undefined);
+  } catch {
+    return null;
+  }
+}
+
+export function replay(moves: readonly string[], fen?: string | null, purpose: ReplayPurpose = "analysis"): ReplayedPosition {
+  const initial = startingGame(fen, purpose);
+  const game = initial ?? new Chess();
+  let issue: ReplayedPosition["issue"] = initial ? null : { kind: "fen" };
   const startFen = game.fen();
   const played: Move[] = [];
   for (const text of moves) {
     const move = tryMove(game, text);
-    if (!move) {
+    if (!move || (purpose === "play" && move.san === "--")) {
+      if (move) game.undo();
       issue ??= { kind: "move", move: text };
       break;
     }

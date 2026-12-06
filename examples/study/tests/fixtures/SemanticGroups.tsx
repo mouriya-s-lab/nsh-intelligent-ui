@@ -1,5 +1,5 @@
 import { mount, View } from "nsh";
-import { Popover, Text } from "nsh-intelligent-ui";
+import { Icon, Popover, Text } from "nsh-intelligent-ui";
 
 function SemanticGroups() {
   return (
@@ -11,6 +11,16 @@ function SemanticGroups() {
         trigger={<Text>Warranty</Text>}
         accessibilityLabel="Extended warranty"
         content={<Text>Registration adds one year.</Text>}
+      />
+      <Popover
+        trigger={<Icon name="info" />}
+        accessibilityLabel="Practice instructions"
+        content={<Text>Read each word aloud.</Text>}
+      />
+      <Popover
+        trigger={<Icon name="clock" />}
+        accessibilityLabel="Review schedule"
+        content={<Text>Review again tomorrow.</Text>}
       />
     </View>
   );

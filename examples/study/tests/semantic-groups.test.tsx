@@ -26,3 +26,17 @@ test("An explicit name distinguishes extended and standard warranty buttons with
   expect(app.accessibility("role:dialog")).toMatchObject({ description: "Warranty" });
   expect(app.shows("role:dialog >> text:Coverage lasts two years.")).toBe(true);
 });
+
+test("The named icon buttons navigate to practice instructions and the review schedule", async () => {
+  const app = await open("./fixtures/SemanticGroups.tsx", { platform: "macos", reducedMotion: true });
+  expect(app.shows("role:button[Review schedule]")).toBe(true);
+  await app.press("role:button[Practice instructions]");
+  expect(app.shows("role:dialog[Practice instructions] >> text:Read each word aloud.")).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows("role:dialog")).toBe(false);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  expect(app.shows("role:dialog[Review schedule] >> text:Review again tomorrow.")).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows("role:dialog")).toBe(false);
+});

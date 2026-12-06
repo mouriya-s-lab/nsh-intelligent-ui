@@ -33,3 +33,33 @@ test("Highlighting pronunciations overrides the list surface and type, then rest
   expect(app.spanStyle(word)).toMatchObject({ color: "#bde5ffff", fontSize: 16 });
   expect(app.viewStyle(list)?.backgroundColor).toBe("#182a35ff");
 });
+
+test("Reading ink follows the last nonempty background in nested styles and restores with the day palette", async () => {
+  const app = await open("./fixtures/ReadableSurface.tsx", { height: 1080 });
+  const palette = () => ({
+    heading: app.spanStyle("text:Reading passage").color,
+    caption: app.spanStyle("text:Listen before repeating").color,
+    note: app.spanStyle("text:Teacher’s note").color,
+    accent: app.spanStyle("text:Pitch accent"),
+  });
+  const day = {
+    heading: "#0d0d0dff", caption: "#0d0d0db8", note: "#a86330ff",
+    accent: { color: "#8b435cff", fontSize: 15 },
+  };
+  expect(palette()).toMatchObject(day);
+  await app.press("label:Use night reading colors");
+  expect(palette()).toMatchObject({
+    heading: "#ffffffff", caption: "#ffffffb8", note: "#a86330ff",
+    accent: { color: "#fee0a1ff", fontSize: 20 },
+  });
+  await app.press("label:Use night reading colors");
+  expect(palette()).toMatchObject(day);
+});
+
+test("A canvas answer card resets the dark deck’s ink while a transparent footer inherits it", async () => {
+  const app = await open("./fixtures/ReadableSurface.tsx");
+  expect(app.spanStyle("text:Answer card").color).toBe("#0d0d0dff");
+  expect(app.spanStyle("text:Read the translation").color).toBe("#0d0d0db8");
+  expect(app.spanStyle("text:Deck footer").color).toBe("#ffffffff");
+  expect(app.spanStyle("text:Shared with your class").color).toBe("#ffffffb8");
+});

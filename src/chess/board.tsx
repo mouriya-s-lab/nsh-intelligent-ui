@@ -105,13 +105,15 @@ export function ChessBoard(props: ChessBoardProps) {
   const flipped = () => props.side === 'black'
   const side = () => flipped() ? 'b' : 'w'
   const order = () => flipped() ? blackOrder : whiteOrder
+  const acceptsChanges = () => !!props.onChange && mode() !== 'view'
+  const replayInput = (input: unknown) => replay(words(input), props.fen, acceptsChanges() ? 'play' : 'analysis')
   const position = computed(() => {
-    const result = replay(words(props.moves), props.fen)
+    const result = replayInput(props.moves)
     const { game } = result
     return { ...result, pieces: game.board().flat(), fen: game.fen(), turn: game.turn(), check: game.inCheck(), over: game.isGameOver() }
   })
   const pieceAt = (square: Square) => position().pieces[indexOf(square)]
-  const target = computed(() => mode() === 'line' && props.line != null ? replay(words(props.line), props.fen) : null)
+  const target = computed(() => mode() === 'line' && props.line != null ? replayInput(props.line) : null)
   const progress = computed(() => {
     const line = target()
     return line && lineProgress(position(), line)
@@ -123,7 +125,7 @@ export function ChessBoard(props: ChessBoardProps) {
     const lineIssue = target()?.issue
     return lineIssue?.kind === 'move' ? `Invalid line at ${lineIssue.move || '(empty move)'}: not a legal move here.` : null
   })
-  const writable = () => !!props.onChange && mode() !== 'view' && !position().issue && !target()?.issue
+  const writable = () => acceptsChanges() && !position().issue && !target()?.issue
   const canMove = computed(() => writable() && !position().over && (mode() === 'free' || position().turn === side()) && !progress()?.done && progress()?.onLine !== false)
   const selected = signal<Square | null>(null)
   const drag = signal<Drag | null>(null)

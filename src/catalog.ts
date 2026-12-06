@@ -18,7 +18,7 @@ export type ComponentName = (typeof componentGroups)[ComponentGroup][number];
 export const componentNotes: Partial<Record<ComponentName, string>> = {
   Box: "View dimensions use points, %, px, rem, vw, vh or auto. Browser em and fr box dimensions are not supported.",
   Grid: "The grid fits columns to the available native width. Use the gap prop when sizing adaptive tracks.",
-  Popover: "The native popover follows its anchor while scrolling. On touch hosts an outside tap dismisses it without activating content underneath.",
+  Popover: "Use accessibilityLabel to name an icon-only trigger. A text trigger uses its visible text by default. The native popover follows its anchor while scrolling. On touch hosts an outside tap dismisses it without activating content underneath.",
   Carousel: "Swipe, scroll or use the native navigation controls. The browser-only edge fade is omitted.",
   Link: "Only absolute HTTP(S) destinations are actionable; the host chooses where they open.",
   Markdown: "Uses NSH’s native Markdown grammar. Raw HTML is literal, images show alt text, and links require HTTP(S).",

@@ -62,17 +62,19 @@ function contrastInk(r: number, g: number, b: number) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) > 0.36 ? darkInk : lightInk;
 }
 
-function backgroundInk(background?: string) {
-  const text = background?.trim();
-  if (!text) return undefined;
-  if (/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(text)) {
-    const rgb = parseInt(text.slice(1), 16);
-    return text.length === 4
+function backgroundInk(background: ViewStyle["backgroundColor"]) {
+  if (typeof background !== "string") return undefined;
+  const text = background.trim();
+  const hex = /^#(?:([\da-f]{3})f?|([\da-f]{6})(?:ff)?)$/i.exec(text);
+  if (hex) {
+    const rgb = parseInt(hex[1] ?? hex[2], 16);
+    return hex[1] !== undefined
       ? contrastInk((rgb >> 8) * 17, ((rgb >> 4) & 15) * 17, (rgb & 15) * 17)
       : contrastInk(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
   }
-  const rgb = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(text);
-  return rgb ? contrastInk(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])) : undefined;
+  const rgb = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:\s*[,/]\s*([\d.]+)%?)?\s*\)$/i.exec(text);
+  return rgb && (rgb[4] === undefined || Number(rgb[4]) > 0)
+    ? contrastInk(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])) : undefined;
 }
 
 const rowClass = "flex-initial flex-row content-stretch items-center gap-[8px]";
@@ -110,7 +112,8 @@ export function Row(props: RowProps) {
 
 export function Box(props: BoxProps) {
   const parent = Layout();
-  const ink = computed(() => backgroundInk(props.background));
+  const background = computed(() => styleValue(props.style, "backgroundColor") ?? color(props.background, true));
+  const ink = computed(() => backgroundInk(background()));
   const scope = {
     inCard: parent.inCard,
     inFlow: () => (props.direction !== "row" && props.gap === undefined) || parent.inFlow(),
@@ -128,11 +131,11 @@ export function Box(props: BoxProps) {
             height: dimension(props.height),
             flex: props.flex !== undefined ? `${Math.max(0, props.flex)} 1 0%` : typeof props.width === "number" ? "none" : undefined,
             padding: space(props.padding),
-            backgroundColor: color(props.background, true),
             borderRadius: radius(props.radius),
             overflow: props.radius !== undefined ? "hidden" : undefined,
           },
           props.style,
+          background() !== undefined && { backgroundColor: background() },
         ]}
       >
         {props.children}
@@ -141,12 +144,15 @@ export function Box(props: BoxProps) {
   );
 }
 
-function gridSpacing(style: StyleProp<ViewStyle>, key: "gap" | "columnGap"): ViewStyle["gap"] {
+function styleValue<K extends "backgroundColor" | "gap" | "columnGap">(style: StyleProp<ViewStyle>, key: K): ViewStyle[K] {
   if (!style) return undefined;
-  if (!(Symbol.iterator in style)) return style[key];
+  if (!(Symbol.iterator in style)) {
+    const value = style[key];
+    return typeof value === "string" && !value.trim() ? undefined : value;
+  }
   for (let i = style.length - 1; i >= 0; i--) {
-    const value = gridSpacing(style[i], key);
-    if (value !== undefined) return value;
+    const value = styleValue(style[i], key);
+    if (value != null) return value;
   }
   return undefined;
 }
@@ -160,7 +166,7 @@ export function Grid(props: GridProps) {
     if (minimum !== undefined && minimum > 0) {
       const width = trackWidth();
       if (width !== undefined) {
-        const spacing = gridSpacing(props.style, "columnGap") ?? gridSpacing(props.style, "gap") ?? gap;
+        const spacing = styleValue(props.style, "columnGap") ?? styleValue(props.style, "gap") ?? gap;
         const gutter = typeof spacing === "number" ? spacing : width * parseFloat(spacing) / 100;
         columns = Math.min(columns, Math.max(1, Math.floor((width + gutter) / (minimum + gutter))));
       }
