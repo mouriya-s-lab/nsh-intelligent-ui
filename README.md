@@ -23,7 +23,9 @@ function ReviewCard() {
 mount(ReviewCard);
 ```
 
-Run `nsh run --target web` in [`examples/study`](examples/study) for a flashcard and timer, or in [`examples/itinerary`](examples/itinerary) for an interactive street map. To use the checkout in a different application, run `nsh add --path /path/to/nsh-intelligent-ui` from that application.
+[Open the Web gallery](https://mouriya-s-lab.github.io/nsh-intelligent-ui/) to try all nine component groups without installing NSH or configuring an API key. Each group links to its [TSX example](gallery/sections) and displays the library’s host-specific notes. For local use, run `nsh run --target web` in [`gallery`](gallery).
+
+For a smaller starting point, [`examples/study`](examples/study) combines a flashcard and timer; [`examples/itinerary`](examples/itinerary) connects map selection to application state. To use the checkout in another application, run `nsh add --path /path/to/nsh-intelligent-ui` from that application.
 
 ## Coverage and host requirements
 
