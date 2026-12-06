@@ -1,0 +1,8 @@
+{
+  "name": "Study",
+  "id": "dev.nsh.examples.intelligentui.study",
+  "version": "1.0.0",
+  "dependencies": {
+    "nsh-intelligent-ui": { "path": "../.." }
+  }
+}

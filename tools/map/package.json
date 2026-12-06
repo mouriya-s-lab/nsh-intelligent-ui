@@ -1,0 +1,11 @@
+{
+  "name": "nsh-intelligent-ui-map-tools",
+  "private": true,
+  "scripts": {
+    "generate": "node generate.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "maplibre-gl": "^6.13.0"
+  }
+}
