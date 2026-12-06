@@ -194,22 +194,19 @@ export function DatePicker(props: DatePickerProps) {
   const open = signal(false);
   const errorRef = signal<ViewRef | null>(null);
   const limits = computed(() => {
-    const first = civilDate(props.min);
-    const last = civilDate(props.max);
-    const minYear = first?.slice(0, 4);
-    const maxYear = last?.slice(0, 4);
-    const start = minYear ?? (maxYear && maxYear < "1900" ? maxYear : "1900");
-    const end = maxYear ?? (minYear && minYear > "2100" ? minYear : "2100");
-    const before = first ?? `${start}-01-01`;
-    const after = last ?? `${end}-12-31`;
-    const years: [number, number] = [Number(start), Math.max(Number(start), Number(end)) + 1];
-    const description = before > after ? "No dates available" : first || last ? `${dateText(before)} – ${dateText(after)}` : undefined;
+    const before = civilDate(props.min);
+    const after = civilDate(props.max);
+    const start = before ? Number(before.slice(0, 4)) : 0;
+    const end = after ? Number(after.slice(0, 4)) : 9999;
+    const years: [number, number] = [start, Math.max(start, end) + 1];
+    const description = before && after ? (before > after ? "No dates available" : `${dateText(before)} – ${dateText(after)}`)
+      : before ? `Choose ${dateText(before)} or later` : after ? `Choose ${dateText(after)} or earlier` : undefined;
     return { matcher: { before, after }, years, description };
   });
   const selectable = (text: string) => {
     const date = civilDate(text);
     const { before, after } = limits().matcher;
-    return date !== null && date >= before && date <= after ? date : null;
+    return date !== null && (before === null || date >= before) && (after === null || date <= after) ? date : null;
   };
   const selected = computed(() => selectable(props.value));
   const field = useField(() => props.name, () => props.label, () => props.rules, () => selected() ?? "");

@@ -84,8 +84,8 @@ function firstError(value: FieldValue, rules: Rules): string | undefined {
         const limit = rules[key];
         if (limit === false || limit === undefined) break;
         numeric ??= typeof value === "number" ? value : typeof value === "string" ? parseNumber(value) ?? NaN : NaN;
-        if (key === "numeric" && !Number.isFinite(numeric)) return numberError;
-        if (typeof limit === "number" && !Number.isNaN(numeric)) {
+        if (!Number.isFinite(numeric)) return numberError;
+        if (typeof limit === "number") {
           if (key === "min" && !(numeric >= limit)) return `Must be at least ${limit}`;
           if (key === "max" && !(numeric <= limit)) return `Must be no more than ${limit}`;
         }
